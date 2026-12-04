@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Xcode & Swift Package Manager
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
