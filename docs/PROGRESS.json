@@ -1,0 +1,55 @@
+{
+  "project": "Furlr",
+  "all_completed": false,
+  "stage_order": ["M1", "M2", "M3", "M4", "M5", "M6"],
+  "stages": {
+    "M1": {
+      "priority": 1,
+      "title": "M1：核心底座 + 设置中心与插件框架",
+      "scope": "菜单栏常驻(LSUIElement)、全局热键(默认 ⌘A 可改且输入态自动挂起)、设置中心(原生分组表单+模块插拔开关+工具栏实时预览)、多屏瞬时定格框选(8控制点微调)与确定写入剪贴板",
+      "status": "pending",
+      "verified": false,
+      "notes": ""
+    },
+    "M2": {
+      "priority": 2,
+      "title": "M2：5 类可插拔标注 + 二次编辑撤销引擎",
+      "scope": "矩形、箭头、高亮(默认自由涂抹+Shift锁水平直线)、文字、惰性马赛克及可插拔调色板，打通底座点选拖动、控制点缩放、改色与 ⌘Z/⇧⌘Z 快照撤销重做",
+      "status": "pending",
+      "verified": false,
+      "notes": ""
+    },
+    "M3": {
+      "priority": 3,
+      "title": "M3：可插拔手动纵向长截屏",
+      "scope": "鼠标穿透边框、SCStream 选区流采集、ScrollStitcher 智能去顶底栏与滚动条位移拼接、实时预览浮窗与长图可滚动标注窗口",
+      "status": "pending",
+      "verified": false,
+      "notes": ""
+    },
+    "M4": {
+      "priority": 4,
+      "title": "M4：UI 细节打磨、开机自启与内存压测",
+      "scope": "开机自启(SMAppService)、屏幕边缘工具栏自动翻转避让、复制完成克制轻反馈、Furlr.app 打包脚本及纯内存零泄漏验证",
+      "status": "pending",
+      "verified": false,
+      "notes": ""
+    },
+    "M5": {
+      "priority": 5,
+      "title": "M5：原生亮点扩展插件包（第一批）",
+      "scope": "按可插拔规范接入：递增步骤序号贴纸、离线 OCR + 二维码直读、屏幕悬浮贴图半透明对比、敏感信息智能打码、放大镜吸色与像素测距尺、窗口磁吸抠图与美观衬底",
+      "status": "pending",
+      "verified": false,
+      "notes": ""
+    },
+    "M6": {
+      "priority": 6,
+      "title": "M6：高阶原生 AI 视觉与翻译插件包",
+      "scope": "按可插拔规范接入：表格截图结构还原(TSV/Markdown)、一键前景主体免抠透明贴纸、原生 Translation 离线原位翻译与双语复制",
+      "status": "pending",
+      "verified": false,
+      "notes": ""
+    }
+  }
+}

@@ -8,6 +8,7 @@
 - **目标平台**：macOS 27（Golden Gate，当前本机环境 `macOS 27.0.1` / `Swift 6.3.2`），无历史系统兼容包袱。
 - **纯原生技术栈**：`AppKit`（多屏遮罩窗口、事件穿透、高精度绘图交互）+ `SwiftUI`（动态悬浮工具栏、设置中心）+ `ScreenCaptureKit`（零延迟静帧抓取与区域视频流）+ `Vision` / `CoreImage` / `CoreGraphics` / `Translation`（图像配准拼接、OCR、表格解析、前景抠图、离线翻译与离屏合成）。
 - **统一系统内置图标（100% SF Symbols）**：全应用菜单栏、悬浮工具栏、设置中心与状态提示均采用 macOS 系统内置 **SF Symbols** 矢量符号，零外部图标资源文件，天然契合苹果原生设计语言并自适应 Retina 缩放与深浅色毛玻璃材质。
+- **美观克制的原生主流 UI（拒绝过度设计）**：整体界面对齐 macOS 系统原生 HIG 与主流效率工具（如 CleanShot / Shottr）的简洁审美——采用标准毛玻璃材质（`.regularMaterial` / `.ultraThinMaterial`）、适度圆角（`10pt–12pt`）、`0.5pt` 细微内描边、系统默认 `SF Pro` 字体与标准间距；设置中心采用标准分组表单（`.grouped` `Form`），**不做花哨渐变、不做霓虹发光阴影、不堆砌冗余文字标签与炫技动画**，保持耐看、克制、零视觉干扰的工具质感。
 - **可插拔微内核（Pluggable Kernel）**：核心底座与扩展功能通过 `FeatureRegistry` 解耦；关闭某模块时不仅从 UI 隐藏，其快捷键与底层资源（如马赛克滤镜纹理、长截屏视频流管线）也完全按需惰性加载。
 - **阅后即焚（Zero-Trace）**：截屏数据全程纯内存处理，点击「确定」写入 `NSPasteboard.general` 后立即销毁帧缓冲与窗口纹理（仅轻量模块开关与热键偏好存入 `UserDefaults`）。
 - **最小权限模型**：仅需系统 **「录屏与系统音频录音」** 一项权限；无需「辅助功能（Accessibility）」或磁盘目录读写权限。
@@ -226,7 +227,7 @@ flowchart LR
 
 ## 4. 工程目录结构规划
 
-工程按核心底座与可插拔模块清晰分包：
+工程基于原生 `Swift Package Manager`（`Package.swift` + 本地一键打包签名 `Furlr.app` 脚本，兼容 CommandLineTools 与 Xcode）按核心底座与可插拔模块清晰分包：
 
 ```text
 Furlr/
