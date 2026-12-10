@@ -41,7 +41,8 @@ private struct GridCellFramesKey: PreferenceKey {
 
 /// Main Workbench interface supporting:
 /// - Normal Mode: fixed-size square cached thumbnails in capture order, drag-to-reorder, hover copy/remove,
-///   right-click actions, external file drop, clear-all confirmation, and click to enlarge & edit
+///   batch multi-select (toggle button, hover quick-select, ⌘+Click, ⇧+Click range, marquee drag, ⌘A/⌫)
+///   with batch deletion, right-click actions, external file drop, clear-all confirmation, and click to enlarge & edit
 /// - Combi Mode (switchable exclusively inside this window): Free Snap (fixed top cluster stage + scrollable tray +
 ///   magnetic animations) & 2×2 / 2×3 / 3×2 / 3×3 Grid Template stitching with configurable spacing & background;
 ///   clicking any thumbnail opens read-only enlarged preview without toolbar
@@ -132,6 +133,11 @@ public struct WorkbenchView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isExternalDropTargeted) { providers in
             handleExternalFileDrop(providers: providers)
+        }
+        .onChange(of: store.isBatchSelecting) { _, selecting in
+            if selecting {
+                showClearConfirmPopover = false
+            }
         }
     }
 
@@ -261,64 +267,82 @@ public struct WorkbenchView: View {
                             Capsule(style: .continuous)
                                 .fill(Color.primary.opacity(0.07))
                         )
+                    if store.isBatchSelecting {
+                        Text("批量选择")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.12))
+                            )
+                    }
                 }
 
                 Spacer(minLength: 8)
 
                 if store.isCombiMode {
-                    Picker("", selection: $store.combiInteractionStyle) {
-                        ForEach(CombiInteractionStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
+                    RestrainedSegmentedControl(
+                        options: CombiInteractionStyle.allCases,
+                        selection: $store.combiInteractionStyle,
+                        title: { $0.rawValue },
+                        tooltipTitle: { style in
+                            style == .freeSnap ? "自由吸附拼图" : "网格模板拼图"
+                        },
+                        tooltipDetail: { style in
+                            style == .freeSnap
+                                ? "自由拖拽图片边沿磁吸拼接（最多 3×3）"
+                                : "按 2×2 / 2×3 / 3×2 / 3×3 网格模板快速排布"
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .frame(width: 148)
-
-                    if store.combiInteractionStyle == .gridTemplate {
-                        Picker("", selection: $store.combiGridPreset) {
-                            ForEach(CombiGridPreset.allCases) { preset in
-                                Text(preset.title).tag(preset)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .controlSize(.small)
-                        .frame(width: 176)
-                    }
+                    )
                 }
 
                 HStack(spacing: 4) {
                     if !store.isCombiMode && !store.items.isEmpty {
                         UniformIconButton(
-                            symbol: "trash",
-                            tooltipTitle: "清空工作台",
-                            tooltipDetail: "移除全部 \(store.items.count) 张图片",
-                            tone: .destructive
+                            symbol: "checklist",
+                            tooltipTitle: store.isBatchSelecting ? "退出批量选择 (Esc)" : "批量选择",
+                            tooltipDetail: store.isBatchSelecting
+                                ? "取消选择并返回普通浏览模式"
+                                : "多选截图以批量删除（也可 ⌘+点击 缩略图快速进入）",
+                            isSelected: store.isBatchSelecting
                         ) {
-                            showClearConfirmPopover.toggle()
-                        }
-                        .popover(isPresented: $showClearConfirmPopover, arrowEdge: .bottom) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("确定清空工作台全部 \(store.items.count) 张图片？")
-                                    .font(.system(size: 12.5, weight: .medium))
-                                HStack {
-                                    Spacer()
-                                    Button("取消") {
-                                        showClearConfirmPopover = false
-                                    }
-                                    .controlSize(.small)
-                                    Button("清空全部") {
-                                        showClearConfirmPopover = false
-                                        store.clearAll()
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .tint(.red)
-                                    .controlSize(.small)
-                                }
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                store.toggleBatchSelectionMode()
                             }
-                            .padding(12)
+                        }
+
+                        if !store.isBatchSelecting {
+                            UniformIconButton(
+                                symbol: "trash",
+                                tooltipTitle: "清空工作台",
+                                tooltipDetail: "移除全部 \(store.items.count) 张图片",
+                                tone: .destructive
+                            ) {
+                                showClearConfirmPopover.toggle()
+                            }
+                            .popover(isPresented: $showClearConfirmPopover, arrowEdge: .bottom) {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text("确定清空工作台全部 \(store.items.count) 张图片？")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                    HStack {
+                                        Spacer()
+                                        Button("取消") {
+                                            showClearConfirmPopover = false
+                                        }
+                                        .controlSize(.small)
+                                        Button("清空全部") {
+                                            showClearConfirmPopover = false
+                                            store.clearAll()
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(.red)
+                                        .controlSize(.small)
+                                    }
+                                }
+                                .padding(12)
+                            }
                         }
                     }
 
@@ -382,9 +406,19 @@ private struct WorkbenchNormalGalleryView: View {
     @State private var dragPointer: CGPoint = .zero
     @State private var hoveredTargetID: UUID?
     @State private var hoveredTileID: UUID?
+    @State private var marqueeStart: CGPoint?
+    @State private var marqueeCurrent: CGPoint?
+    @State private var marqueeInitialSelection: Set<UUID> = []
+    @State private var marqueeAdditive: Bool = false
 
     private static let coordSpace = "workbenchGallerySpace"
     private static let tileSize: CGFloat = 128
+
+    private var activeMarqueeRect: CGRect? {
+        guard let start = marqueeStart, let current = marqueeCurrent else { return nil }
+        let rect = WorkbenchSelectionGeometry.marqueeRect(from: start, to: current)
+        return (rect.width >= 2 || rect.height >= 2) ? rect : nil
+    }
 
     var body: some View {
         if store.items.isEmpty {
@@ -394,53 +428,217 @@ private struct WorkbenchNormalGalleryView: View {
                 subtitle: "区域框选确定复制后会自动保存到这里，也支持直接从访达拖入本地图片"
             )
         } else {
-            ZStack(alignment: .topLeading) {
-                ScrollView {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: Self.tileSize, maximum: Self.tileSize), spacing: 14)],
-                        alignment: .leading,
-                        spacing: 14
-                    ) {
-                        ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
-                            galleryTile(item: item, index: index)
+            VStack(spacing: 0) {
+                ZStack(alignment: .topLeading) {
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: Self.tileSize, maximum: Self.tileSize), spacing: 14)],
+                            alignment: .leading,
+                            spacing: 14
+                        ) {
+                            ForEach(Array(store.items.enumerated()), id: \.element.id) { index, item in
+                                galleryTile(item: item, index: index)
+                            }
                         }
+                        .padding(18)
                     }
-                    .padding(18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if !store.isBatchSelecting,
+                       let dragID = draggingItemID,
+                       let draggedItem = store.items.first(where: { $0.id == dragID }) {
+                        Image(nsImage: draggedItem.makeThumbnailNSImage())
+                            .resizable()
+                            .frame(width: 96, height: 96)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                            )
+                            .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
+                            .position(dragPointer)
+                            .allowsHitTesting(false)
+                    }
+
+                    if store.isBatchSelecting, let marqueeRect = activeMarqueeRect {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.14))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1.0)
+                            )
+                            .frame(width: marqueeRect.width, height: marqueeRect.height)
+                            .position(x: marqueeRect.midX, y: marqueeRect.midY)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .coordinateSpace(name: Self.coordSpace)
+                .contentShape(Rectangle())
+                .gesture(marqueeDragGesture, including: store.isBatchSelecting ? .all : .subviews)
+                .onPreferenceChange(GalleryItemFramesKey.self) { frames in
+                    itemFrames = frames
+                }
+                .onChange(of: store.items.map(\.id)) { _, validIDs in
+                    let valid = Set(validIDs)
+                    if let dragID = draggingItemID, !valid.contains(dragID) {
+                        draggingItemID = nil
+                        hoveredTargetID = nil
+                    }
+                }
+                .onChange(of: store.isBatchSelecting) { _, selecting in
+                    if selecting {
+                        draggingItemID = nil
+                        hoveredTargetID = nil
+                    } else {
+                        resetMarqueeState()
+                    }
+                }
 
-                if let dragID = draggingItemID, let draggedItem = store.items.first(where: { $0.id == dragID }) {
-                    Image(nsImage: draggedItem.makeThumbnailNSImage())
-                        .resizable()
-                        .frame(width: 96, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.accentColor, lineWidth: 1.5)
-                        )
-                        .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
-                        .position(dragPointer)
-                        .allowsHitTesting(false)
+                if store.isBatchSelecting {
+                    Divider()
+                    batchSelectionBottomBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .coordinateSpace(name: Self.coordSpace)
-            .onPreferenceChange(GalleryItemFramesKey.self) { frames in
-                itemFrames = frames
-            }
-            .onChange(of: store.items.map(\.id)) { _, validIDs in
-                let valid = Set(validIDs)
-                if let dragID = draggingItemID, !valid.contains(dragID) {
-                    draggingItemID = nil
-                    hoveredTargetID = nil
+            .animation(.easeInOut(duration: 0.16), value: store.isBatchSelecting)
+        }
+    }
+
+    private var marqueeDragGesture: some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named(Self.coordSpace))
+            .onChanged { value in
+                guard store.isBatchSelecting else { return }
+                if marqueeStart == nil {
+                    marqueeStart = value.startLocation
+                    marqueeInitialSelection = store.selectedItemIDs
+                    let flags = NSEvent.modifierFlags
+                    marqueeAdditive = flags.contains(.shift) || flags.contains(.command)
+                }
+                marqueeCurrent = value.location
+                if let start = marqueeStart {
+                    let rect = WorkbenchSelectionGeometry.marqueeRect(from: start, to: value.location)
+                    let intersected = WorkbenchSelectionGeometry.intersectingItemIDs(
+                        marqueeRect: rect,
+                        itemFrames: itemFrames
+                    )
+                    let nextSelection = WorkbenchSelectionGeometry.resolvedSelection(
+                        initialSelection: marqueeInitialSelection,
+                        intersectedIDs: intersected,
+                        additive: marqueeAdditive
+                    )
+                    store.setSelected(ids: nextSelection)
                 }
             }
+            .onEnded { _ in
+                resetMarqueeState()
+            }
+    }
+
+    private func resetMarqueeState() {
+        marqueeStart = nil
+        marqueeCurrent = nil
+        marqueeInitialSelection = []
+        marqueeAdditive = false
+    }
+
+    private var batchSelectionBottomBar: some View {
+        let selectedCount = store.selectedCount
+        let totalCount = store.items.count
+        let hasSelection = selectedCount > 0
+
+        return HStack(spacing: 10) {
+            Image(systemName: hasSelection ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.system(size: 13))
+                .foregroundStyle(hasSelection ? Color.accentColor : Color.secondary)
+
+            Text(
+                hasSelection
+                    ? "已选择 \(selectedCount) / \(totalCount) 张截图"
+                    : "点击或拖拽框选要删除的截图（支持 ⇧ 连续选择、⌘A 全选）"
+            )
+            .font(.system(size: 11.5, weight: hasSelection ? .medium : .regular))
+            .foregroundStyle(hasSelection ? Color.primary : Color.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+
+            Spacer(minLength: 6)
+
+            UniformIconButton(
+                symbol: store.isAllSelected ? "checklist.unchecked" : "checklist.checked",
+                tooltipTitle: store.isAllSelected ? "取消全选" : "全选 (⌘A)",
+                tooltipDetail: store.isAllSelected
+                    ? "清除当前全部选中项"
+                    : "选中工作台全部 \(totalCount) 张截图",
+                isSelected: store.isAllSelected
+            ) {
+                store.toggleSelectAll()
+            }
+
+            UniformIconButton(
+                symbol: "xmark",
+                tooltipTitle: "退出批量选择 (Esc)",
+                tooltipDetail: "取消选择并返回普通浏览模式"
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    store.exitBatchSelection()
+                }
+            }
+
+            UniformIconButton(
+                symbol: "trash",
+                tooltipTitle: hasSelection ? "删除选中的 \(selectedCount) 张截图 (⌫)" : "批量删除",
+                tooltipDetail: hasSelection ? "点击确认后从工作台永久移除已选截图" : "请先选择至少 1 张截图",
+                isDisabled: !hasSelection,
+                tone: .destructiveProminent
+            ) {
+                store.isBatchDeleteConfirmationPresented.toggle()
+            }
+            .popover(isPresented: $store.isBatchDeleteConfirmationPresented, arrowEdge: .top) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("确定从工作台删除选中的 \(store.selectedCount) 张截图？")
+                        .font(.system(size: 12.5, weight: .medium))
+                    HStack {
+                        Spacer()
+                        Button("取消") {
+                            store.isBatchDeleteConfirmationPresented = false
+                        }
+                        .controlSize(.small)
+                        .keyboardShortcut(.cancelAction)
+
+                        Button("删除 \(store.selectedCount) 张") {
+                            confirmBatchDelete()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.small)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                }
+                .padding(12)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.regularMaterial)
+    }
+
+    private func confirmBatchDelete() {
+        let removedCount = store.removeSelected(exitBatchMode: true)
+        if removedCount > 0 {
+            FeedbackToastHUD.shared.show(
+                message: "已删除 \(removedCount) 张截图",
+                symbol: "trash",
+                onScreen: targetScreenFrame()
+            )
         }
     }
 
     private func galleryTile(item: WorkbenchItem, index: Int) -> some View {
-        let isDragging = draggingItemID == item.id
-        let isDropTarget = hoveredTargetID == item.id && draggingItemID != nil && draggingItemID != item.id
+        let isBatch = store.isBatchSelecting
+        let isSelected = isBatch && store.isSelected(id: item.id)
+        let isDragging = !isBatch && draggingItemID == item.id
+        let isDropTarget = !isBatch && hoveredTargetID == item.id && draggingItemID != nil && draggingItemID != item.id
         let isHovered = hoveredTileID == item.id
         let spaceName = Self.coordSpace
 
@@ -451,11 +649,32 @@ private struct WorkbenchNormalGalleryView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.10) : Color.clear)
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isDropTarget ? Color.accentColor : Color.primary.opacity(0.14),
-                        lineWidth: isDropTarget ? 2.5 : 0.5
+                        isSelected || isDropTarget
+                            ? Color.accentColor
+                            : (isBatch && isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.14)),
+                        lineWidth: (isSelected || isDropTarget) ? 2.5 : (isBatch && isHovered ? 1.5 : 0.5)
                     )
             )
+            .overlay(alignment: .topLeading) {
+                if isBatch {
+                    TileSelectionBadge(isSelected: isSelected, isTileHovered: isHovered)
+                        .padding(6)
+                        .allowsHitTesting(false)
+                } else if isHovered && draggingItemID == nil {
+                    TileQuickSelectButton {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            store.enterBatchSelection(initialSelection: item.id)
+                        }
+                    }
+                    .padding(6)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 4) {
                     Text("#\(index + 1)")
@@ -472,7 +691,7 @@ private struct WorkbenchNormalGalleryView: View {
                 .padding(6)
             }
             .overlay(alignment: .topTrailing) {
-                if isHovered && draggingItemID == nil {
+                if !isBatch && isHovered && draggingItemID == nil {
                     HStack(spacing: 4) {
                         TileActionButton(symbol: "doc.on.doc", tooltip: "复制到剪贴板") {
                             copyItem(item)
@@ -499,30 +718,84 @@ private struct WorkbenchNormalGalleryView: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contextMenu {
-                Button {
-                    copyItem(item)
-                } label: {
-                    Label("复制到剪贴板", systemImage: "doc.on.doc")
-                }
-                Menu {
-                    ForEach(ImageExportFormat.allCases) { format in
-                        Button("另存为 \(format.displayTitle)…") {
-                            saveItemToFile(item, format: format)
+                if isBatch {
+                    Button {
+                        store.toggleSelection(id: item.id)
+                    } label: {
+                        Label(
+                            isSelected ? "取消选中" : "选中此截图",
+                            systemImage: isSelected ? "circle" : "checkmark.circle"
+                        )
+                    }
+                    Button {
+                        store.toggleSelectAll()
+                    } label: {
+                        Label(
+                            store.isAllSelected ? "取消全选" : "全选全部",
+                            systemImage: store.isAllSelected ? "checklist.unchecked" : "checklist.checked"
+                        )
+                    }
+                    if store.selectedCount > 0 {
+                        Divider()
+                        Button(role: .destructive) {
+                            store.isBatchDeleteConfirmationPresented = true
+                        } label: {
+                            Label("删除选中的 \(store.selectedCount) 张截图", systemImage: "trash")
                         }
                     }
-                } label: {
-                    Label("另存为图片", systemImage: "square.and.arrow.down")
-                }
-                Divider()
-                Button(role: .destructive) {
-                    store.remove(id: item.id)
-                } label: {
-                    Label("从工作台移除", systemImage: "trash")
+                    Divider()
+                    Button {
+                        store.exitBatchSelection()
+                    } label: {
+                        Label("退出批量选择", systemImage: "xmark")
+                    }
+                } else {
+                    Button {
+                        copyItem(item)
+                    } label: {
+                        Label("复制到剪贴板", systemImage: "doc.on.doc")
+                    }
+                    Menu {
+                        ForEach(ImageExportFormat.allCases) { format in
+                            Button("另存为 \(format.displayTitle)…") {
+                                saveItemToFile(item, format: format)
+                            }
+                        }
+                    } label: {
+                        Label("另存为图片", systemImage: "square.and.arrow.down")
+                    }
+                    Divider()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            store.enterBatchSelection(initialSelection: item.id)
+                        }
+                    } label: {
+                        Label("批量选择", systemImage: "checklist")
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        store.remove(id: item.id)
+                    } label: {
+                        Label("从工作台移除", systemImage: "trash")
+                    }
                 }
             }
             .onTapGesture {
                 guard draggingItemID == nil else { return }
-                store.enlargedItemID = item.id
+                let modifiers = NSEvent.modifierFlags
+                if isBatch {
+                    if modifiers.contains(.shift) {
+                        store.selectRange(to: item.id)
+                    } else {
+                        store.toggleSelection(id: item.id)
+                    }
+                } else if modifiers.contains(.command) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        store.enterBatchSelection(initialSelection: item.id)
+                    }
+                } else {
+                    store.enlargedItemID = item.id
+                }
             }
             .gesture(
                 DragGesture(minimumDistance: 6, coordinateSpace: .named(spaceName))
@@ -545,7 +818,8 @@ private struct WorkbenchNormalGalleryView: View {
                     .onEnded { _ in
                         draggingItemID = nil
                         hoveredTargetID = nil
-                    }
+                    },
+                including: isBatch ? .subviews : .all
             )
     }
 
@@ -596,12 +870,14 @@ private struct CombiFreeSnapWorkspaceView: View {
                             let clusterTileSide = computeClusterTileSide(
                                 for: stageProxy.size,
                                 rows: store.freeSnapCluster.rowCount,
-                                cols: store.freeSnapCluster.colCount
+                                cols: store.freeSnapCluster.colCount,
+                                gap: store.combiSpacing.previewGap
                             )
                             clusterStage(itemsMap: itemsMap, validation: validation, tileSide: clusterTileSide)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.primary.opacity(0.018))
                         .transition(.asymmetric(
                             insertion: .scale(scale: 0.92).combined(with: .opacity),
                             removal: .opacity
@@ -611,12 +887,22 @@ private struct CombiFreeSnapWorkspaceView: View {
                     }
 
                     // Independent scrollable loose-item workspace / tray
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(store.freeSnapCluster.isEmpty ? "拖动图片靠近另一张图片的上下左右边沿吸附拼接（最多 3×3），单击缩略图可放大预览" : "工作台素材（向下或左右滑动找图后直接拖至上方拼图簇边沿或虚线空位）")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            Image(systemName: store.freeSnapCluster.isEmpty ? "hand.draw" : "square.stack.3d.up")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text(store.freeSnapCluster.isEmpty
+                                 ? "拖动任意截图靠近另一张截图的四边吸附拼接（最多 3×3），单击缩略图可放大预览"
+                                 : "工作台素材 · 拖至上方拼图簇边沿或虚线空位继续拼接")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 11)
 
                         if store.items.isEmpty {
                             emptyStateView(
@@ -636,13 +922,14 @@ private struct CombiFreeSnapWorkspaceView: View {
                             ScrollView(.horizontal, showsIndicators: true) {
                                 HStack(spacing: 10) {
                                     ForEach(looseItems) { item in
-                                        looseTileView(item: item, side: 82)
+                                        looseTileView(item: item, side: 82, badgeIndex: nil)
                                     }
                                 }
                                 .padding(.horizontal, 16)
+                                .padding(.vertical, 2)
                                 .padding(.bottom, 10)
                             }
-                            .frame(height: 98)
+                            .frame(height: 100)
                         } else {
                             // Full-board wrapping grid when no cluster exists yet
                             ScrollView {
@@ -651,17 +938,19 @@ private struct CombiFreeSnapWorkspaceView: View {
                                     alignment: .leading,
                                     spacing: 14
                                 ) {
-                                    ForEach(looseItems) { item in
-                                        looseTileView(item: item, side: Self.looseTileSize)
+                                    ForEach(Array(looseItems.enumerated()), id: \.element.id) { index, item in
+                                        looseTileView(item: item, side: Self.looseTileSize, badgeIndex: index + 1)
                                     }
                                 }
                                 .padding(.horizontal, 16)
-                                .padding(.bottom, 16)
+                                .padding(.top, 2)
+                                .padding(.bottom, 18)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: store.freeSnapCluster.isEmpty ? .infinity : nil)
+                    .background(store.freeSnapCluster.isEmpty ? Color.primary.opacity(0.018) : Color(nsColor: .windowBackgroundColor))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -735,10 +1024,12 @@ private struct CombiFreeSnapWorkspaceView: View {
         }
     }
 
-    private func computeClusterTileSide(for stageSize: CGSize, rows: Int, cols: Int) -> CGFloat {
-        let maxW = floor((stageSize.width - 72) / CGFloat(max(1, cols)))
-        let maxH = floor((stageSize.height - 72) / CGFloat(max(1, rows)))
-        return min(108, max(58, min(maxW, maxH)))
+    private func computeClusterTileSide(for stageSize: CGSize, rows: Int, cols: Int, gap: CGFloat) -> CGFloat {
+        let gapW = CGFloat(max(0, cols - 1)) * gap
+        let gapH = CGFloat(max(0, rows - 1)) * gap
+        let maxW = floor((stageSize.width - 76 - gapW) / CGFloat(max(1, cols)))
+        let maxH = floor((stageSize.height - 84 - gapH) / CGFloat(max(1, rows)))
+        return min(108, max(56, min(maxW, maxH)))
     }
 
     private func magneticSnapGhostView(candidate: CombiSnapCandidate) -> some View {
@@ -811,25 +1102,34 @@ private struct CombiFreeSnapWorkspaceView: View {
     ) -> some View {
         let rows = store.freeSnapCluster.rowCount
         let cols = store.freeSnapCluster.colCount
+        let gap = store.combiSpacing.previewGap
 
-        return VStack(spacing: 8) {
+        return VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Text("当前吸附拼接布局（\(rows)×\(cols)）")
-                    .font(.system(size: 12, weight: .semibold))
+                Text("\(rows)×\(cols) 吸附预览")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.primary.opacity(0.06))
+                    )
                 if !validation.isValid {
                     Text(validation.statusMessage)
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.orange)
+                        .lineLimit(1)
                 }
             }
 
-            VStack(spacing: 0) {
+            VStack(spacing: gap) {
                 ForEach(0..<rows, id: \.self) { row in
-                    HStack(spacing: 0) {
+                    HStack(spacing: gap) {
                         ForEach(0..<cols, id: \.self) { col in
                             let coord = GridCoord(row: row, col: col)
                             if let itemID = store.freeSnapCluster.cells[coord], let item = itemsMap[itemID] {
-                                clusterCellView(item: item, coord: coord, side: tileSide)
+                                clusterCellView(item: item, coord: coord, side: tileSide, cellCornerRadius: gap > 0 ? 4 : 0)
                                     .transition(.asymmetric(
                                         insertion: .scale(scale: 0.78).combined(with: .opacity),
                                         removal: .scale(scale: 0.85).combined(with: .opacity)
@@ -841,33 +1141,45 @@ private struct CombiFreeSnapWorkspaceView: View {
                     }
                 }
             }
-            .padding(8)
+            .padding(max(6, gap + 4))
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.primary.opacity(0.035))
+                CombiStageBackdropView(preset: store.combiBackground, cornerRadius: 12)
             )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(validation.isValid ? Color.accentColor.opacity(0.45) : Color.orange.opacity(0.65), lineWidth: 1)
+                    .strokeBorder(validation.isValid ? Color.accentColor.opacity(0.50) : Color.orange.opacity(0.65), lineWidth: 1)
             )
+            .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
+            .animation(.easeInOut(duration: 0.16), value: store.combiSpacing)
+            .animation(.easeInOut(duration: 0.16), value: store.combiBackground)
         }
         .padding(.horizontal, 16)
     }
 
-    private func clusterCellView(item: WorkbenchItem, coord: GridCoord, side: CGFloat) -> some View {
+    private func clusterCellView(item: WorkbenchItem, coord: GridCoord, side: CGFloat, cellCornerRadius: CGFloat) -> some View {
         let isHovered = hoveredTileID == item.id
         let isDragging = draggingItemID == item.id
         let isSnapAnchor = snapCandidate?.anchorItemID == item.id
         let isRecentlySnapped = recentlySnappedID == item.id
         let spaceName = Self.coordSpace
 
+        let idleBorderColor: Color = {
+            switch store.combiBackground {
+            case .white: return Color.black.opacity(0.12)
+            case .darkGray: return Color.white.opacity(0.20)
+            case .transparent: return Color.primary.opacity(0.14)
+            }
+        }()
+
         return Image(nsImage: item.makeThumbnailNSImage())
             .resizable()
             .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: cellCornerRadius, style: .continuous))
             .overlay(
-                Rectangle()
+                RoundedRectangle(cornerRadius: cellCornerRadius, style: .continuous)
                     .strokeBorder(
-                        isRecentlySnapped || isSnapAnchor ? Color.accentColor : Color.white.opacity(0.35),
+                        isRecentlySnapped || isSnapAnchor ? Color.accentColor : idleBorderColor,
                         lineWidth: isRecentlySnapped || isSnapAnchor ? 2.0 : 0.5
                     )
             )
@@ -947,7 +1259,7 @@ private struct CombiFreeSnapWorkspaceView: View {
             )
     }
 
-    private func looseTileView(item: WorkbenchItem, side: CGFloat) -> some View {
+    private func looseTileView(item: WorkbenchItem, side: CGFloat, badgeIndex: Int?) -> some View {
         let isDragging = draggingItemID == item.id
         let isHovered = hoveredTileID == item.id
         let isSnapAnchor = snapCandidate?.anchorItemID == item.id
@@ -956,14 +1268,28 @@ private struct CombiFreeSnapWorkspaceView: View {
         return Image(nsImage: item.makeThumbnailNSImage())
             .resizable()
             .frame(width: side, height: side)
+            .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
-                        isSnapAnchor ? Color.accentColor : Color.primary.opacity(0.14),
-                        lineWidth: isSnapAnchor ? 2.0 : 0.5
+                        isSnapAnchor
+                            ? Color.accentColor
+                            : (isHovered ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.14)),
+                        lineWidth: isSnapAnchor ? 2.0 : (isHovered ? 1.0 : 0.5)
                     )
             )
+            .overlay(alignment: .bottomLeading) {
+                if let badgeIndex {
+                    Text("#\(badgeIndex)")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1.5)
+                        .background(.black.opacity(0.58), in: Capsule())
+                        .padding(5)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if isHovered && draggingItemID == nil {
                     TileActionButton(symbol: "xmark", tooltip: "从工作台移除") {
@@ -972,6 +1298,7 @@ private struct CombiFreeSnapWorkspaceView: View {
                     .padding(5)
                 }
             }
+            .shadow(color: Color.black.opacity(isHovered ? 0.12 : 0.07), radius: isHovered ? 5 : 3.5, x: 0, y: 1.5)
             .scaleEffect(isSnapAnchor ? 1.03 : 1.0)
             .opacity(isDragging ? 0.32 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: isSnapAnchor)
@@ -1133,45 +1460,76 @@ private struct CombiGridTemplateWorkspaceView: View {
         VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    GeometryReader { stageProxy in
-                        let side = computeCellSide(for: stageProxy.size, rows: preset.rows, cols: preset.cols)
-                        VStack(spacing: 6) {
-                            ForEach(0..<preset.rows, id: \.self) { row in
-                                HStack(spacing: 6) {
-                                    ForEach(0..<preset.cols, id: \.self) { col in
-                                        let coord = GridCoord(row: row, col: col)
-                                        gridCellView(
-                                            coord: coord,
-                                            side: side,
-                                            item: store.gridTemplateSlots[coord].flatMap { itemsMap[$0] },
-                                            isMissingHint: missingSet.contains(coord),
-                                            isDropHover: hoveredDropCoord == coord
-                                        )
+                    VStack(spacing: 10) {
+                        HStack(spacing: 8) {
+                            Text("网格布局")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            RestrainedSegmentedControl(
+                                options: CombiGridPreset.allCases,
+                                selection: $store.combiGridPreset,
+                                title: { $0.title },
+                                usesMonospacedFont: true,
+                                tooltipTitle: { "网格模板 \($0.title)" },
+                                tooltipDetail: { "\($0.rows) 行 × \($0.cols) 列拼图模板" }
+                            )
+                        }
+                        .padding(.top, 12)
+
+                        GeometryReader { stageProxy in
+                            let previewGap = max(4, store.combiSpacing.previewGap)
+                            let side = computeCellSide(for: stageProxy.size, rows: preset.rows, cols: preset.cols, gap: previewGap)
+                            VStack(spacing: previewGap) {
+                                ForEach(0..<preset.rows, id: \.self) { row in
+                                    HStack(spacing: previewGap) {
+                                        ForEach(0..<preset.cols, id: \.self) { col in
+                                            let coord = GridCoord(row: row, col: col)
+                                            gridCellView(
+                                                coord: coord,
+                                                side: side,
+                                                item: store.gridTemplateSlots[coord].flatMap { itemsMap[$0] },
+                                                isMissingHint: missingSet.contains(coord),
+                                                isDropHover: hoveredDropCoord == coord
+                                            )
+                                        }
                                     }
                                 }
                             }
+                            .padding(10)
+                            .background(
+                                CombiStageBackdropView(preset: store.combiBackground, cornerRadius: 12)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                            )
+                            .shadow(color: Color.black.opacity(0.07), radius: 8, x: 0, y: 2)
+                            .animation(.easeInOut(duration: 0.16), value: store.combiSpacing)
+                            .animation(.easeInOut(duration: 0.16), value: store.combiBackground)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .padding(10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.primary.opacity(0.035))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-                        )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.primary.opacity(0.018))
 
                     Divider()
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("拖动下方工作台图片到上方 \(preset.title) 网格中（支持拼出任意 ≥2 张的实心矩形或完整宫格），单击缩略图可放大预览")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.grid.2x2")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text("拖动下方截图至上方 \(preset.title) 网格中（支持任意 ≥2 张实心矩形或完整宫格），单击缩略图可放大预览")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
 
                         if store.items.isEmpty {
                             Text("工作台暂无图片，请先截屏或拖入本地图片后再进行拼图")
@@ -1187,11 +1545,13 @@ private struct CombiGridTemplateWorkspaceView: View {
                                     }
                                 }
                                 .padding(.horizontal, 16)
+                                .padding(.vertical, 2)
                                 .padding(.bottom, 10)
                             }
-                            .frame(height: 98)
+                            .frame(height: 100)
                         }
                     }
+                    .background(Color(nsColor: .windowBackgroundColor))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -1239,12 +1599,12 @@ private struct CombiGridTemplateWorkspaceView: View {
         }
     }
 
-    private func computeCellSide(for stageSize: CGSize, rows: Int, cols: Int) -> CGFloat {
-        let horizontalOverhead: CGFloat = 48 + CGFloat(max(0, cols - 1)) * 6
-        let verticalOverhead: CGFloat = 44 + CGFloat(max(0, rows - 1)) * 6
+    private func computeCellSide(for stageSize: CGSize, rows: Int, cols: Int, gap: CGFloat) -> CGFloat {
+        let horizontalOverhead: CGFloat = 56 + CGFloat(max(0, cols - 1)) * gap
+        let verticalOverhead: CGFloat = 44 + CGFloat(max(0, rows - 1)) * gap
         let maxW = floor((stageSize.width - horizontalOverhead) / CGFloat(max(1, cols)))
         let maxH = floor((stageSize.height - verticalOverhead) / CGFloat(max(1, rows)))
-        return min(124, max(64, min(maxW, maxH)))
+        return min(124, max(58, min(maxW, maxH)))
     }
 
     private func resolveDropTarget(at point: CGPoint) -> GridCoord? {
@@ -1267,6 +1627,27 @@ private struct CombiGridTemplateWorkspaceView: View {
     ) -> some View {
         let isHovered = item.map { hoveredTileID == $0.id } ?? false
         let spaceName = Self.coordSpace
+        let idleFill: Color = {
+            switch store.combiBackground {
+            case .white: return Color.black.opacity(0.035)
+            case .darkGray: return Color.white.opacity(0.08)
+            case .transparent: return Color.primary.opacity(0.04)
+            }
+        }()
+        let idleStroke: Color = {
+            switch store.combiBackground {
+            case .white: return Color.black.opacity(0.15)
+            case .darkGray: return Color.white.opacity(0.24)
+            case .transparent: return Color.primary.opacity(0.18)
+            }
+        }()
+        let idleForeground: Color = {
+            switch store.combiBackground {
+            case .white: return Color.black.opacity(0.48)
+            case .darkGray: return Color.white.opacity(0.70)
+            case .transparent: return Color.secondary
+            }
+        }()
 
         return ZStack {
             if let item {
@@ -1276,7 +1657,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isDropHover ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: isDropHover ? 2.2 : 0.5)
+                            .strokeBorder(isDropHover ? Color.accentColor : idleStroke, lineWidth: isDropHover ? 2.2 : 0.5)
                     )
                     .overlay(alignment: .topTrailing) {
                         if isHovered && draggingItemID == nil {
@@ -1331,15 +1712,15 @@ private struct CombiGridTemplateWorkspaceView: View {
                     .fill(
                         isDropHover
                             ? Color.accentColor.opacity(0.18)
-                            : (isMissingHint ? Color.orange.opacity(0.08) : Color.primary.opacity(0.03))
+                            : (isMissingHint ? Color.orange.opacity(0.12) : idleFill)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(
                                 isDropHover
                                     ? Color.accentColor
-                                    : (isMissingHint ? Color.orange.opacity(0.85) : Color.primary.opacity(0.15)),
-                                style: StrokeStyle(lineWidth: isDropHover ? 2.0 : (isMissingHint ? 1.5 : 0.75), dash: isDropHover || isMissingHint ? [5, 4] : [])
+                                    : (isMissingHint ? Color.orange.opacity(0.85) : idleStroke),
+                                style: StrokeStyle(lineWidth: isDropHover ? 2.0 : (isMissingHint ? 1.5 : 0.75), dash: isDropHover || isMissingHint ? [5, 4] : [4, 3])
                             )
                     )
                     .overlay {
@@ -1349,7 +1730,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                             Text(isDropHover ? "松开添加" : (isMissingHint ? "需补齐" : "拖入此处"))
                                 .font(.system(size: 10, weight: isDropHover ? .semibold : .regular))
                         }
-                        .foregroundStyle(isDropHover ? Color.accentColor : (isMissingHint ? Color.orange : Color.secondary))
+                        .foregroundStyle(isDropHover ? Color.accentColor : (isMissingHint ? Color.orange : idleForeground))
                     }
                     .frame(width: side, height: side)
                     .scaleEffect(isDropHover ? 1.03 : 1.0)
@@ -1373,11 +1754,18 @@ private struct CombiGridTemplateWorkspaceView: View {
         return Image(nsImage: item.makeThumbnailNSImage())
             .resizable()
             .frame(width: 82, height: 82)
+            .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(isPlaced ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: isPlaced ? 1.5 : 0.5)
+                    .strokeBorder(
+                        isPlaced
+                            ? Color.accentColor
+                            : (isHovered ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.14)),
+                        lineWidth: isPlaced ? 1.5 : (isHovered ? 1.0 : 0.5)
+                    )
             )
+            .shadow(color: Color.black.opacity(0.07), radius: 3, x: 0, y: 1)
             .overlay(alignment: .bottomTrailing) {
                 if isPlaced {
                     Image(systemName: "checkmark.circle.fill")
@@ -1464,64 +1852,306 @@ private func combiBottomBar(
     onSave: @escaping @MainActor () -> Void
 ) -> some View {
     HStack(spacing: 10) {
-        Image(systemName: validation.isValid ? "checkmark.circle.fill" : "info.circle")
-            .font(.system(size: 13))
-            .foregroundStyle(validation.isValid ? Color.green : Color.secondary)
+        HStack(spacing: 6) {
+            Image(systemName: validation.isValid ? "checkmark.circle.fill" : "info.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(validation.isValid ? Color.green : Color.secondary)
 
-        Text(validation.statusMessage)
-            .font(.system(size: 11.5))
-            .foregroundStyle(validation.isValid ? Color.primary : Color.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-
-        Spacer(minLength: 6)
-
-        // Compact Combi output spacing & background selectors
-        Picker("", selection: Binding(get: { store.combiSpacing }, set: { store.combiSpacing = $0 })) {
-            ForEach(CombiSpacingPreset.allCases) { spacing in
-                Text(spacing.title).tag(spacing)
-            }
+            Text(validation.statusMessage)
+                .font(.system(size: 11.5, weight: validation.isValid ? .medium : .regular))
+                .foregroundStyle(validation.isValid ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .frame(width: 118)
-        .help("拼接间隙")
+        .layoutPriority(0)
 
-        Picker("", selection: Binding(get: { store.combiBackground }, set: { store.combiBackground = $0 })) {
-            ForEach(CombiBackgroundPreset.allCases) { bg in
-                Text(bg.title).tag(bg)
-            }
+        Spacer(minLength: 8)
+
+        // Spacing control group (intrinsic width — never overflows or overlaps)
+        HStack(spacing: 6) {
+            Text("间隙")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            RestrainedSegmentedControl(
+                options: CombiSpacingPreset.allCases,
+                selection: Binding(get: { store.combiSpacing }, set: { store.combiSpacing = $0 }),
+                title: { $0.shortTitle },
+                horizontalPadding: 9,
+                tooltipTitle: { $0.title },
+                tooltipDetail: { $0.tooltipDetail }
+            )
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
-        .frame(width: 118)
-        .help("留白/间隙衬底颜色")
+        .fixedSize()
 
-        if canReset {
+        Rectangle()
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 0.5, height: 16)
+
+        // Background swatch selector (visual white / dark gray / checkerboard swatches)
+        HStack(spacing: 6) {
+            Text("底色")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            CombiBackgroundSwatchPicker(
+                selection: Binding(get: { store.combiBackground }, set: { store.combiBackground = $0 })
+            )
+        }
+        .fixedSize()
+
+        Rectangle()
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 0.5, height: 16)
+
+        HStack(spacing: 5) {
+            if canReset {
+                UniformIconButton(
+                    symbol: "arrow.counterclockwise",
+                    tooltipTitle: "重置当前拼图",
+                    tooltipDetail: "清空当前拼图画布重新选择"
+                ) {
+                    onReset()
+                }
+            }
+
             UniformIconButton(
-                symbol: "arrow.counterclockwise",
-                tooltipTitle: "重置当前拼图",
-                tooltipDetail: "清空当前拼图画布重新选择"
+                symbol: "checkmark",
+                tooltipTitle: saveTitle,
+                tooltipDetail: validation.isValid ? "同时保存到工作台与系统剪贴板" : validation.statusMessage,
+                isDisabled: !validation.isValid,
+                tone: .accentProminent
             ) {
-                onReset()
+                onSave()
             }
         }
-
-        UniformIconButton(
-            symbol: "checkmark",
-            tooltipTitle: saveTitle,
-            tooltipDetail: validation.isValid ? "同时保存到工作台与系统剪贴板" : validation.statusMessage,
-            isDisabled: !validation.isValid,
-            tone: .accentProminent
-        ) {
-            onSave()
-        }
+        .fixedSize()
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 9)
     .background(.regularMaterial)
+}
+
+/// Restrained macOS HIG pill segmented control with intrinsic sizing (eliminates AppKit
+/// `NSSegmentedControl` overflow/overlap and loud saturated blue highlights).
+private struct RestrainedSegmentedControl<Option: Identifiable & Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: (Option) -> String
+    var horizontalPadding: CGFloat = 10
+    var usesMonospacedFont: Bool = false
+    var tooltipTitle: ((Option) -> String)? = nil
+    var tooltipDetail: ((Option) -> String)? = nil
+
+    @State private var hoveredOption: Option?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = selection == option
+                let isHovered = hoveredOption == option
+
+                Button {
+                    FloatingHoverTooltipManager.shared.hide()
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        selection = option
+                    }
+                } label: {
+                    Text(title(option))
+                        .font(.system(
+                            size: 11.5,
+                            weight: isSelected ? .semibold : .medium,
+                            design: usesMonospacedFont ? .monospaced : .default
+                        ))
+                        .foregroundStyle(isSelected || isHovered ? Color.primary : Color.secondary)
+                        .padding(.horizontal, horizontalPadding)
+                        .frame(height: 21)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(
+                                    isSelected
+                                        ? Color(nsColor: .controlBackgroundColor)
+                                        : (isHovered ? Color.primary.opacity(0.05) : Color.clear)
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.primary.opacity(0.11) : Color.clear,
+                                    lineWidth: 0.5
+                                )
+                        )
+                        .shadow(
+                            color: isSelected ? Color.black.opacity(0.09) : .clear,
+                            radius: 1.5,
+                            x: 0,
+                            y: 0.75
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .overlay(
+                    AlwaysActiveHoverDetector(
+                        tooltipTitle: tooltipTitle?(option),
+                        tooltipDetail: tooltipDetail?(option)
+                    ) { hovering in
+                        hoveredOption = hovering ? option : (hoveredOption == option ? nil : hoveredOption)
+                    }
+                )
+            }
+        }
+        .padding(2.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .fill(Color.primary.opacity(0.065))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+/// Tactile circular color-swatch picker for Combi background presets (White / Dark Gray / Transparent).
+private struct CombiBackgroundSwatchPicker: View {
+    @Binding var selection: CombiBackgroundPreset
+    @State private var hoveredPreset: CombiBackgroundPreset?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(CombiBackgroundPreset.allCases) { preset in
+                let isSelected = selection == preset
+                let isHovered = hoveredPreset == preset
+
+                Button {
+                    FloatingHoverTooltipManager.shared.hide()
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                        selection = preset
+                    }
+                } label: {
+                    ZStack {
+                        if isSelected {
+                            Circle()
+                                .strokeBorder(Color.accentColor, lineWidth: 1.65)
+                                .frame(width: 19, height: 19)
+                        } else if isHovered {
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.28), lineWidth: 1.0)
+                                .frame(width: 19, height: 19)
+                        }
+
+                        swatchFill(for: preset)
+                            .frame(width: 13.5, height: 13.5)
+                            .clipShape(Circle())
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        preset == .darkGray
+                                            ? Color.white.opacity(0.24)
+                                            : Color.primary.opacity(0.24),
+                                        lineWidth: 0.5
+                                    )
+                            )
+                    }
+                    .frame(width: 21, height: 21)
+                    .scaleEffect(isHovered ? 1.08 : 1.0)
+                    .animation(.easeOut(duration: 0.10), value: isHovered)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .overlay(
+                    AlwaysActiveHoverDetector(
+                        tooltipTitle: preset.title,
+                        tooltipDetail: preset.tooltipDetail
+                    ) { hovering in
+                        hoveredPreset = hovering ? preset : (hoveredPreset == preset ? nil : hoveredPreset)
+                    }
+                )
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .fill(Color.primary.opacity(0.065))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder
+    private func swatchFill(for preset: CombiBackgroundPreset) -> some View {
+        switch preset {
+        case .white:
+            Color.white
+        case .darkGray:
+            Color(red: 0.14, green: 0.15, blue: 0.17)
+        case .transparent:
+            CheckerboardPatternView(
+                tileSize: 3.5,
+                lightColor: Color.white,
+                darkColor: Color(white: 0.78)
+            )
+        }
+    }
+}
+
+/// Live backdrop surface for Combi preview containers (reflects white, dark gray, or transparent checkerboard).
+private struct CombiStageBackdropView: View {
+    let preset: CombiBackgroundPreset
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        Group {
+            switch preset {
+            case .white:
+                Color.white
+            case .darkGray:
+                Color(red: 0.12, green: 0.125, blue: 0.14)
+            case .transparent:
+                CheckerboardPatternView(
+                    tileSize: 8,
+                    lightColor: Color(nsColor: .controlBackgroundColor),
+                    darkColor: Color.primary.opacity(0.065)
+                )
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+/// Vector checkerboard canvas for transparent background swatches and live Combi stage preview.
+private struct CheckerboardPatternView: View {
+    let tileSize: CGFloat
+    let lightColor: Color
+    let darkColor: Color
+
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(lightColor))
+            let cols = Int(ceil(size.width / tileSize))
+            let rows = Int(ceil(size.height / tileSize))
+            var darkPath = Path()
+            for row in 0..<rows {
+                for col in 0..<cols where (row + col).isMultiple(of: 2) {
+                    let rect = CGRect(
+                        x: CGFloat(col) * tileSize,
+                        y: CGFloat(row) * tileSize,
+                        width: tileSize,
+                        height: tileSize
+                    )
+                    darkPath.addRect(rect)
+                }
+            }
+            context.fill(darkPath, with: .color(darkColor))
+        }
+    }
 }
 
 @ViewBuilder
@@ -1539,6 +2169,67 @@ private func emptyStateView(symbol: String, title: String, subtitle: String) -> 
             .frame(maxWidth: 360)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+}
+
+private struct TileSelectionBadge: View {
+    let isSelected: Bool
+    let isTileHovered: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    isSelected
+                        ? Color.accentColor
+                        : Color.black.opacity(isTileHovered ? 0.54 : 0.34)
+                )
+            Circle()
+                .strokeBorder(
+                    Color.white.opacity(isSelected ? 0.95 : (isTileHovered ? 0.92 : 0.78)),
+                    lineWidth: isSelected ? 1.5 : 1.25
+                )
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: 22, height: 22)
+        .shadow(color: Color.black.opacity(0.22), radius: 2, x: 0, y: 1)
+    }
+}
+
+private struct TileQuickSelectButton: View {
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button {
+            FloatingHoverTooltipManager.shared.hide()
+            action()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(isHovered ? 0.76 : 0.52))
+                Circle()
+                    .strokeBorder(Color.white.opacity(isHovered ? 0.98 : 0.82), lineWidth: 1.35)
+                if isHovered {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+            }
+            .frame(width: 22, height: 22)
+            .shadow(color: Color.black.opacity(0.22), radius: 2, x: 0, y: 1)
+        }
+        .buttonStyle(.plain)
+        .overlay(
+            AlwaysActiveHoverDetector(tooltipTitle: "选中以批量删除") { hovering in
+                isHovered = hovering
+            }
+        )
+    }
 }
 
 private struct TileActionButton: View {

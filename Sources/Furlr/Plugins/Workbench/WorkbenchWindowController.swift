@@ -2,12 +2,14 @@ import AppKit
 import SwiftUI
 
 /// Independent resizable/draggable/minimizable/maximizable window hosting the Workbench UI.
-/// Forwards key equivalents cleanly to the enlarged image editor when active.
+/// Forwards key equivalents cleanly to the enlarged image editor when active, and supports
+/// Normal Gallery batch selection shortcuts (`⌘A`, `⌫`/`⌘⌫`, `Esc`, `Return`).
 @MainActor
 public final class WorkbenchWindow: NSWindow {
     weak var enlargedBridge: WorkbenchEnlargedEditorBridge?
     var isEnlargedEditorActive: (() -> Bool)?
     var onDismissReadOnlyPreview: (() -> Bool)?
+    var onGalleryKeyEvent: ((NSEvent, Bool) -> Bool)?
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if isEnlargedEditorActive?() == true,
@@ -17,7 +19,19 @@ public final class WorkbenchWindow: NSWindow {
         if event.keyCode == 53, onDismissReadOnlyPreview?() == true {
             return true
         }
+        if isEnlargedEditorActive?() != true,
+           onGalleryKeyEvent?(event, true) == true {
+            return true
+        }
         return super.performKeyEquivalent(with: event)
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        if isEnlargedEditorActive?() != true,
+           onGalleryKeyEvent?(event, false) == true {
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 
@@ -83,6 +97,15 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             self.store.enlargedItemID = nil
             return true
         }
+        panel.onGalleryKeyEvent = { [weak self] event, isKeyEquivalent in
+            guard let self else { return false }
+            return self.handleGalleryKeyEvent(
+                keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifiers: event.modifierFlags,
+                isKeyEquivalent: isKeyEquivalent
+            )
+        }
 
         self.window = panel
         panel.makeKeyAndOrderFront(nil)
@@ -110,11 +133,78 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         window?.orderFront(nil)
     }
 
+    /// Handles Normal Gallery keyboard shortcuts for batch selection and deletion:
+    /// - `⌘A`: select all screenshots (entering batch selection mode if needed)
+    /// - `⌫` / `⌦` / `⌘⌫`: open batch-delete confirmation when items are selected
+    /// - `Return`: confirm batch deletion when the confirmation popover is open
+    /// - `Esc`: dismiss delete confirmation first, or exit batch selection mode
+    @discardableResult
+    public func handleGalleryKeyEvent(
+        keyCode: UInt16,
+        charactersIgnoringModifiers: String?,
+        modifiers: NSEvent.ModifierFlags,
+        isKeyEquivalent: Bool
+    ) -> Bool {
+        guard !store.isCombiMode, store.enlargedItem == nil else { return false }
+        let flags = modifiers.intersection([.command, .control, .option, .shift])
+
+        // Esc: dismiss batch-delete popover first, otherwise exit batch selection
+        if keyCode == 53 && flags.isEmpty {
+            if store.isBatchDeleteConfirmationPresented {
+                store.isBatchDeleteConfirmationPresented = false
+                return true
+            }
+            if store.isBatchSelecting {
+                store.exitBatchSelection()
+                return true
+            }
+            return false
+        }
+
+        // Return / Keypad Enter: confirm pending batch-delete popover
+        if (keyCode == 36 || keyCode == 76) && flags.isEmpty && store.isBatchDeleteConfirmationPresented {
+            let removedCount = store.removeSelected(exitBatchMode: true)
+            if removedCount > 0, NSApp != nil {
+                let screenFrame = window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+                FeedbackToastHUD.shared.show(
+                    message: "已删除 \(removedCount) 张截图",
+                    symbol: "trash",
+                    onScreen: screenFrame
+                )
+            }
+            return true
+        }
+
+        // ⌘A: Select All in Normal Gallery
+        if isKeyEquivalent,
+           flags == .command,
+           charactersIgnoringModifiers?.lowercased() == "a",
+           !store.items.isEmpty {
+            store.selectAll()
+            return true
+        }
+
+        // ⌫ / ⌦ (keyDown) or ⌘⌫ / ⌘⌦ (keyEquivalent): trigger batch-delete confirmation
+        if (keyCode == 51 || keyCode == 117),
+           store.isBatchSelecting,
+           store.selectedCount > 0,
+           !store.isBatchDeleteConfirmationPresented {
+            let matchesExpectedModifiers = isKeyEquivalent ? (flags == .command) : flags.isEmpty
+            if matchesExpectedModifiers {
+                store.isBatchDeleteConfirmationPresented = true
+                return true
+            }
+        }
+
+        return false
+    }
+
     /// Hides the Workbench window without discarding in-memory screenshots.
     public func hide() {
         wasVisibleBeforeCapture = false
         enlargedBridge.teardown()
         store.enlargedItemID = nil
+        store.exitBatchSelection()
         hotkeyManager.setSuspended(false, reason: .textInputActive)
         window?.orderOut(nil)
     }

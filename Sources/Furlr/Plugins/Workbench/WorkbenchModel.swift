@@ -103,6 +103,31 @@ public enum CombiSpacingPreset: Int, CaseIterable, Identifiable, Sendable {
         case .wide: return "宽"
         }
     }
+
+    public var shortTitle: String {
+        switch self {
+        case .none: return "无"
+        case .compact: return "细"
+        case .wide: return "宽"
+        }
+    }
+
+    public var tooltipDetail: String {
+        switch self {
+        case .none: return "图片紧贴无缝拼接 (0pt)"
+        case .compact: return "图片之间保留 8pt 细腻留白"
+        case .wide: return "图片之间保留 16pt 宽幅留白"
+        }
+    }
+
+    /// Scaled gap in points for live Combi stage preview.
+    public var previewGap: CGFloat {
+        switch self {
+        case .none: return 0
+        case .compact: return 5
+        case .wide: return 10
+        }
+    }
 }
 
 /// Canvas background fill used for Aspect-Fit padding and spacing gaps in Combi stitched output.
@@ -118,6 +143,14 @@ public enum CombiBackgroundPreset: String, CaseIterable, Identifiable, Sendable 
         case .white: return "白底"
         case .darkGray: return "深灰"
         case .transparent: return "透明"
+        }
+    }
+
+    public var tooltipDetail: String {
+        switch self {
+        case .white: return "留白与间隙使用纯白衬底"
+        case .darkGray: return "留白与间隙使用深灰衬底"
+        case .transparent: return "留白与间隙保留透明通道 (PNG)"
         }
     }
 
@@ -257,6 +290,43 @@ public enum CombiValidationResult: Equatable, Sendable {
     }
 }
 
+/// Pure geometric helper for marquee (drag-box) selection in the Workbench Normal Gallery.
+public enum WorkbenchSelectionGeometry {
+    /// Returns the normalized positive-size rectangle spanning `start` and `current`.
+    public static func marqueeRect(from start: CGPoint, to current: CGPoint) -> CGRect {
+        CGRect(
+            x: min(start.x, current.x),
+            y: min(start.y, current.y),
+            width: abs(current.x - start.x),
+            height: abs(current.y - start.y)
+        )
+    }
+
+    /// Returns all item IDs whose layout frame intersects `marqueeRect`.
+    public static func intersectingItemIDs(
+        marqueeRect: CGRect,
+        itemFrames: [UUID: CGRect]
+    ) -> Set<UUID> {
+        guard marqueeRect.width > 0 || marqueeRect.height > 0 else { return [] }
+        var result: Set<UUID> = []
+        for (id, frame) in itemFrames where frame.intersects(marqueeRect) {
+            result.insert(id)
+        }
+        return result
+    }
+
+    /// Computes the updated selection set given an initial selection before marquee drag,
+    /// the items intersecting the current marquee rectangle, and whether additive modifiers
+    /// (Shift / Command) are active.
+    public static func resolvedSelection(
+        initialSelection: Set<UUID>,
+        intersectedIDs: Set<UUID>,
+        additive: Bool
+    ) -> Set<UUID> {
+        additive ? initialSelection.union(intersectedIDs) : intersectedIDs
+    }
+}
+
 /// Observable in-memory session store backing the Workbench window.
 @MainActor
 @Observable
@@ -268,6 +338,46 @@ public final class WorkbenchStore {
         didSet {
             if isCombiMode {
                 enlargedItemID = nil
+                if isBatchSelecting {
+                    isBatchSelecting = false
+                }
+            }
+        }
+    }
+
+    /// Whether the Normal Mode gallery is currently in batch selection mode.
+    public var isBatchSelecting: Bool = false {
+        didSet {
+            if isBatchSelecting {
+                if items.isEmpty {
+                    isBatchSelecting = false
+                    return
+                }
+                if enlargedItemID != nil {
+                    enlargedItemID = nil
+                }
+                if isCombiMode {
+                    isCombiMode = false
+                }
+            } else {
+                selectedItemIDs.removeAll()
+                lastSelectedItemID = nil
+                isBatchDeleteConfirmationPresented = false
+            }
+        }
+    }
+
+    /// Item IDs currently checked in batch selection mode.
+    public private(set) var selectedItemIDs: Set<UUID> = []
+
+    /// Anchor item ID used for Shift+Click contiguous range selection.
+    public private(set) var lastSelectedItemID: UUID?
+
+    /// Controls visibility of the anchored batch-delete confirmation popover.
+    public var isBatchDeleteConfirmationPresented: Bool = false {
+        didSet {
+            if isBatchDeleteConfirmationPresented && (!isBatchSelecting || selectedItemIDs.isEmpty) {
+                isBatchDeleteConfirmationPresented = false
             }
         }
     }
@@ -283,7 +393,13 @@ public final class WorkbenchStore {
         }
     }
 
-    public var enlargedItemID: UUID?
+    public var enlargedItemID: UUID? {
+        didSet {
+            if enlargedItemID != nil && isBatchSelecting {
+                isBatchSelecting = false
+            }
+        }
+    }
     public var freeSnapCluster: CombiCluster = CombiCluster()
     public var gridTemplateSlots: [GridCoord: UUID] = [:]
     public var combiSpacing: CombiSpacingPreset = .none
@@ -354,16 +470,163 @@ public final class WorkbenchStore {
         return true
     }
 
+    public var selectedCount: Int {
+        selectedItemIDs.count
+    }
+
+    public var isAllSelected: Bool {
+        !items.isEmpty && selectedItemIDs.count == items.count
+    }
+
+    public func isSelected(id: UUID) -> Bool {
+        selectedItemIDs.contains(id)
+    }
+
+    public func enterBatchSelection(initialSelection id: UUID? = nil) {
+        guard !items.isEmpty else { return }
+        if !isBatchSelecting {
+            isBatchSelecting = true
+        }
+        if let id, items.contains(where: { $0.id == id }) {
+            selectedItemIDs.insert(id)
+            lastSelectedItemID = id
+        }
+    }
+
+    public func exitBatchSelection() {
+        isBatchSelecting = false
+    }
+
+    public func toggleBatchSelectionMode() {
+        if isBatchSelecting {
+            exitBatchSelection()
+        } else if !items.isEmpty {
+            enterBatchSelection()
+        }
+    }
+
+    public func toggleSelection(id: UUID) {
+        guard items.contains(where: { $0.id == id }) else { return }
+        if !isBatchSelecting {
+            isBatchSelecting = true
+        }
+        if selectedItemIDs.contains(id) {
+            selectedItemIDs.remove(id)
+            if lastSelectedItemID == id {
+                lastSelectedItemID = nil
+            }
+            if selectedItemIDs.isEmpty {
+                isBatchDeleteConfirmationPresented = false
+            }
+        } else {
+            selectedItemIDs.insert(id)
+            lastSelectedItemID = id
+        }
+    }
+
+    public func selectRange(to id: UUID) {
+        guard let targetIndex = items.firstIndex(where: { $0.id == id }) else { return }
+        if !isBatchSelecting {
+            isBatchSelecting = true
+        }
+        guard let anchorID = lastSelectedItemID,
+              let anchorIndex = items.firstIndex(where: { $0.id == anchorID }) else {
+            selectedItemIDs.insert(id)
+            lastSelectedItemID = id
+            return
+        }
+        let lower = min(anchorIndex, targetIndex)
+        let upper = max(anchorIndex, targetIndex)
+        for idx in lower...upper {
+            selectedItemIDs.insert(items[idx].id)
+        }
+        lastSelectedItemID = id
+    }
+
+    public func selectAll() {
+        guard !items.isEmpty else { return }
+        if !isBatchSelecting {
+            isBatchSelecting = true
+        }
+        selectedItemIDs = Set(items.map(\.id))
+        lastSelectedItemID = items.last?.id
+    }
+
+    public func deselectAll() {
+        selectedItemIDs.removeAll()
+        lastSelectedItemID = nil
+        isBatchDeleteConfirmationPresented = false
+    }
+
+    public func toggleSelectAll() {
+        if isAllSelected {
+            deselectAll()
+        } else {
+            selectAll()
+        }
+    }
+
+    public func setSelected(ids: Set<UUID>) {
+        guard !items.isEmpty else {
+            deselectAll()
+            return
+        }
+        let validIDs = Set(items.map(\.id))
+        selectedItemIDs = ids.intersection(validIDs)
+        if let last = lastSelectedItemID, !selectedItemIDs.contains(last) {
+            lastSelectedItemID = nil
+        }
+        if selectedItemIDs.isEmpty {
+            isBatchDeleteConfirmationPresented = false
+        }
+    }
+
     @discardableResult
     public func remove(id: UUID) -> Bool {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return false }
-        items.remove(at: idx)
-        if enlargedItemID == id {
+        remove(ids: [id]) > 0
+    }
+
+    /// Removes all items whose IDs are in `ids`, cascading cleanup across enlarged preview,
+    /// Combi states, and batch selection state. Returns the number of items actually removed.
+    @discardableResult
+    public func remove(ids: Set<UUID>) -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let existingToRemove = Set(items.lazy.map(\.id).filter { ids.contains($0) })
+        guard !existingToRemove.isEmpty else { return 0 }
+
+        items.removeAll { existingToRemove.contains($0.id) }
+        if let enlarged = enlargedItemID, existingToRemove.contains(enlarged) {
             enlargedItemID = nil
         }
-        freeSnapCluster.remove(itemID: id)
-        gridTemplateSlots = gridTemplateSlots.filter { $0.value != id }
-        return true
+        for id in existingToRemove {
+            freeSnapCluster.remove(itemID: id)
+        }
+        gridTemplateSlots = gridTemplateSlots.filter { !existingToRemove.contains($0.value) }
+        selectedItemIDs.subtract(existingToRemove)
+        if let last = lastSelectedItemID, existingToRemove.contains(last) {
+            lastSelectedItemID = nil
+        }
+        if selectedItemIDs.isEmpty {
+            isBatchDeleteConfirmationPresented = false
+        }
+        if items.isEmpty {
+            isBatchSelecting = false
+        }
+        return existingToRemove.count
+    }
+
+    /// Batch-deletes all currently selected items from the Workbench.
+    /// Exits batch selection mode afterward by default (or always when the Workbench becomes empty).
+    @discardableResult
+    public func removeSelected(exitBatchMode: Bool = true) -> Int {
+        let targets = selectedItemIDs
+        guard !targets.isEmpty else { return 0 }
+        let removedCount = remove(ids: targets)
+        isBatchDeleteConfirmationPresented = false
+        if exitBatchMode || items.isEmpty {
+            isBatchSelecting = false
+        }
+        return removedCount
     }
 
     public func moveItem(id: UUID, toIndex targetIndex: Int) {
@@ -413,6 +676,7 @@ public final class WorkbenchStore {
         items.removeAll()
         enlargedItemID = nil
         isCombiMode = false
+        isBatchSelecting = false
         freeSnapCluster.clear()
         gridTemplateSlots.removeAll()
     }

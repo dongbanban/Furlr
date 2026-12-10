@@ -620,4 +620,188 @@ struct WorkbenchTests {
         #expect(reader.mosaicStyle == .blur)
         #expect(reader.autoHideWorkbenchOnCapture == false)
     }
+
+    @Test("WorkbenchStore batch selection supports toggle, Shift-range, select-all, cascading batch delete, and mode isolation")
+    func workbenchBatchSelectionAndDeletion() {
+        let store = WorkbenchStore()
+
+        // Empty store refuses to enter batch selection
+        store.enterBatchSelection()
+        #expect(!store.isBatchSelecting)
+        store.selectAll()
+        #expect(!store.isBatchSelecting)
+
+        let items = (0..<5).map { idx in
+            store.append(
+                image: makeSolidImage(width: 80, height: 80, red: CGFloat(idx) * 0.2, green: 0.4, blue: 0.8),
+                logicalSize: CGSize(width: 40, height: 40),
+                scaleFactor: 2
+            )
+        }
+
+        // Enter batch mode with initial selection
+        store.enterBatchSelection(initialSelection: items[1].id)
+        #expect(store.isBatchSelecting)
+        #expect(store.selectedItemIDs == [items[1].id])
+        #expect(store.selectedCount == 1)
+        #expect(!store.isAllSelected)
+
+        // Shift-range select forward (1 -> 3 selects 1, 2, 3)
+        store.selectRange(to: items[3].id)
+        #expect(store.selectedItemIDs == Set([items[1].id, items[2].id, items[3].id]))
+
+        // Toggle off item 2 and ignore unknown UUID
+        store.toggleSelection(id: items[2].id)
+        store.toggleSelection(id: UUID())
+        #expect(store.selectedItemIDs == Set([items[1].id, items[3].id]))
+
+        // Select All / Toggle Select All
+        store.toggleSelectAll()
+        #expect(store.isAllSelected)
+        #expect(store.selectedCount == 5)
+        store.toggleSelectAll()
+        #expect(store.selectedCount == 0)
+        #expect(!store.isAllSelected)
+
+        // Seed Combi cluster & grid template slots, then batch-delete items 0 and 2
+        store.freeSnapCluster.startPair(anchorID: items[0].id, draggedID: items[1].id, direction: .right)
+        store.freeSnapCluster.snap(itemID: items[2].id, adjacentTo: GridCoord(row: 0, col: 1), direction: .right)
+        store.setGridSlot(GridCoord(row: 0, col: 0), itemID: items[0].id)
+        store.setGridSlot(GridCoord(row: 0, col: 1), itemID: items[1].id)
+        store.setGridSlot(GridCoord(row: 1, col: 0), itemID: items[2].id)
+
+        store.toggleSelection(id: items[0].id)
+        store.toggleSelection(id: items[2].id)
+        let removed = store.removeSelected()
+        #expect(removed == 2)
+        #expect(!store.isBatchSelecting)
+        #expect(store.selectedItemIDs.isEmpty)
+        #expect(store.items.map(\.id) == [items[1].id, items[3].id, items[4].id])
+        // Cluster had 3 items and lost 2 -> dissolved (< 2 left)
+        #expect(store.freeSnapCluster.isEmpty)
+        // Grid slot for remaining item[1] preserved while deleted items cleared
+        #expect(store.gridTemplateSlots[GridCoord(row: 0, col: 0)] == nil)
+        #expect(store.gridTemplateSlots[GridCoord(row: 1, col: 0)] == nil)
+        #expect(store.gridTemplateSlots[GridCoord(row: 0, col: 1)] == items[1].id)
+
+        // Switching to Combi Mode or enlarging automatically exits batch selection
+        store.enterBatchSelection(initialSelection: items[1].id)
+        #expect(store.isBatchSelecting)
+        store.isCombiMode = true
+        #expect(!store.isBatchSelecting)
+        #expect(store.selectedItemIDs.isEmpty)
+
+        store.isCombiMode = false
+        store.enterBatchSelection(initialSelection: items[3].id)
+        store.enlargedItemID = items[4].id
+        #expect(!store.isBatchSelecting)
+        #expect(store.selectedItemIDs.isEmpty)
+
+        // Deleting all remaining items always exits batch selection even if exitBatchMode == false
+        store.enlargedItemID = nil
+        store.selectAll()
+        #expect(store.removeSelected(exitBatchMode: false) == 3)
+        #expect(store.items.isEmpty)
+        #expect(!store.isBatchSelecting)
+    }
+
+    @Test("WorkbenchSelectionGeometry computes normalized marquee rectangles and additive hit-testing")
+    func workbenchMarqueeSelectionGeometry() {
+        let id0 = UUID(), id1 = UUID(), id2 = UUID(), id3 = UUID()
+        let frames: [UUID: CGRect] = [
+            id0: CGRect(x: 18, y: 18, width: 128, height: 128),
+            id1: CGRect(x: 160, y: 18, width: 128, height: 128),
+            id2: CGRect(x: 18, y: 160, width: 128, height: 128),
+            id3: CGRect(x: 160, y: 160, width: 128, height: 128)
+        ]
+
+        // Dragging bottom-right to top-left normalizes cleanly and hits id1 + id3
+        let rect = WorkbenchSelectionGeometry.marqueeRect(
+            from: CGPoint(x: 240, y: 200),
+            to: CGPoint(x: 170, y: 100)
+        )
+        #expect(rect == CGRect(x: 170, y: 100, width: 70, height: 100))
+
+        let intersected = WorkbenchSelectionGeometry.intersectingItemIDs(marqueeRect: rect, itemFrames: frames)
+        #expect(intersected == Set([id1, id3]))
+
+        // Replace vs additive (Shift / Command) resolution
+        let replaced = WorkbenchSelectionGeometry.resolvedSelection(
+            initialSelection: [id0],
+            intersectedIDs: intersected,
+            additive: false
+        )
+        #expect(replaced == Set([id1, id3]))
+
+        let unioned = WorkbenchSelectionGeometry.resolvedSelection(
+            initialSelection: [id0],
+            intersectedIDs: intersected,
+            additive: true
+        )
+        #expect(unioned == Set([id0, id1, id3]))
+    }
+
+    @Test("WorkbenchWindowController handles ⌘A, ⌫/⌘⌫, Esc, and Return batch selection shortcuts safely")
+    func workbenchBatchSelectionKeyboardShortcuts() {
+        let store = WorkbenchStore()
+        let registry = FeatureRegistry(defaults: makeIsolatedDefaults())
+        let hotkeyManager = HotkeyManager()
+        let controller = WorkbenchWindowController(
+            store: store,
+            registry: registry,
+            hotkeyManager: hotkeyManager
+        )
+
+        // Ignored when empty
+        #expect(!controller.handleGalleryKeyEvent(keyCode: 0, charactersIgnoringModifiers: "a", modifiers: .command, isKeyEquivalent: true))
+
+        let a = store.append(image: makeSolidImage(width: 64, height: 64, red: 1, green: 0, blue: 0))
+        let b = store.append(image: makeSolidImage(width: 64, height: 64, red: 0, green: 1, blue: 0))
+        let c = store.append(image: makeSolidImage(width: 64, height: 64, red: 0, green: 0, blue: 1))
+
+        // ⌘A enters batch mode and selects all
+        #expect(controller.handleGalleryKeyEvent(keyCode: 0, charactersIgnoringModifiers: "a", modifiers: .command, isKeyEquivalent: true))
+        #expect(store.isBatchSelecting)
+        #expect(store.selectedItemIDs == Set([a.id, b.id, c.id]))
+
+        // Deselect b so only a & c remain selected
+        store.toggleSelection(id: b.id)
+
+        // Backspace opens batch-delete confirmation popover
+        #expect(controller.handleGalleryKeyEvent(keyCode: 51, charactersIgnoringModifiers: nil, modifiers: [], isKeyEquivalent: false))
+        #expect(store.isBatchDeleteConfirmationPresented)
+
+        // First Esc dismisses popover without losing selection
+        #expect(controller.handleGalleryKeyEvent(keyCode: 53, charactersIgnoringModifiers: nil, modifiers: [], isKeyEquivalent: true))
+        #expect(!store.isBatchDeleteConfirmationPresented)
+        #expect(store.isBatchSelecting)
+        #expect(store.selectedItemIDs == Set([a.id, c.id]))
+
+        // ⌘⌫ opens confirmation again, Return confirms deletion
+        #expect(controller.handleGalleryKeyEvent(keyCode: 51, charactersIgnoringModifiers: nil, modifiers: .command, isKeyEquivalent: true))
+        #expect(store.isBatchDeleteConfirmationPresented)
+        #expect(controller.handleGalleryKeyEvent(keyCode: 36, charactersIgnoringModifiers: "\r", modifiers: [], isKeyEquivalent: true))
+        #expect(store.items.map(\.id) == [b.id])
+        #expect(!store.isBatchSelecting)
+        #expect(!store.isBatchDeleteConfirmationPresented)
+
+        // Re-enter batch mode -> Esc exits; hide() also exits cleanly
+        store.enterBatchSelection(initialSelection: b.id)
+        #expect(controller.handleGalleryKeyEvent(keyCode: 53, charactersIgnoringModifiers: nil, modifiers: [], isKeyEquivalent: true))
+        #expect(!store.isBatchSelecting)
+
+        store.enterBatchSelection(initialSelection: b.id)
+        controller.hide()
+        #expect(!store.isBatchSelecting)
+
+        // Shortcuts ignored during Combi Mode or Enlarged editing
+        store.isCombiMode = true
+        #expect(!controller.handleGalleryKeyEvent(keyCode: 0, charactersIgnoringModifiers: "a", modifiers: .command, isKeyEquivalent: true))
+        #expect(!store.isBatchSelecting)
+
+        store.isCombiMode = false
+        store.enlargedItemID = b.id
+        #expect(!controller.handleGalleryKeyEvent(keyCode: 0, charactersIgnoringModifiers: "a", modifiers: .command, isKeyEquivalent: true))
+        #expect(!store.isBatchSelecting)
+    }
 }

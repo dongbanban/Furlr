@@ -734,6 +734,7 @@ public enum UniformIconButtonTone {
     case standard
     case accentProminent
     case destructive
+    case destructiveProminent
 }
 
 /// Canonical app-wide `28×28pt` icon-only button with instantaneous floating hover tooltip.
@@ -774,7 +775,7 @@ public struct UniformIconButton: View {
             Image(systemName: symbol)
                 .font(.system(
                     size: AppIconButtonMetrics.symbolSize,
-                    weight: tone == .accentProminent ? .semibold : .medium
+                    weight: isProminentTone ? .semibold : .medium
                 ))
                 .foregroundStyle(foregroundColor)
                 .frame(width: AppIconButtonMetrics.width, height: AppIconButtonMetrics.height)
@@ -784,19 +785,19 @@ public struct UniformIconButton: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
-                        .fill(tone == .accentProminent && isHovered && !isDisabled ? Color.white.opacity(0.22) : Color.clear)
+                        .fill(isProminentTone && isHovered && !isDisabled ? Color.white.opacity(0.22) : Color.clear)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: tone == .accentProminent ? 1.0 : 0.5)
+                        .strokeBorder(borderColor, lineWidth: isProminentTone ? 1.0 : 0.5)
                 )
                 .shadow(
-                    color: tone == .accentProminent && isHovered && !isDisabled ? Color.accentColor.opacity(0.45) : .clear,
+                    color: prominentHoverShadowColor,
                     radius: 5,
                     x: 0,
                     y: 1
                 )
-                .scaleEffect(tone == .accentProminent && isHovered && !isDisabled ? 1.05 : 1.0)
+                .scaleEffect(isProminentTone && isHovered && !isDisabled ? 1.05 : 1.0)
                 .animation(.easeOut(duration: 0.10), value: isHovered)
                 .contentShape(Rectangle())
         }
@@ -812,12 +813,28 @@ public struct UniformIconButton: View {
         )
     }
 
+    private var isProminentTone: Bool {
+        tone == .accentProminent || tone == .destructiveProminent
+    }
+
+    private var prominentHoverShadowColor: Color {
+        guard isHovered, !isDisabled else { return .clear }
+        switch tone {
+        case .accentProminent:
+            return Color.accentColor.opacity(0.45)
+        case .destructiveProminent:
+            return Color.red.opacity(0.42)
+        case .standard, .destructive:
+            return .clear
+        }
+    }
+
     private var foregroundColor: Color {
         if isDisabled {
             return Color.secondary.opacity(0.42)
         }
         switch tone {
-        case .accentProminent:
+        case .accentProminent, .destructiveProminent:
             return .white
         case .destructive:
             return isHovered ? Color.red : Color.primary
@@ -829,7 +846,9 @@ public struct UniformIconButton: View {
     private var backgroundColor: Color {
         switch tone {
         case .accentProminent:
-            return Color.accentColor
+            return isDisabled ? Color.primary.opacity(0.07) : Color.accentColor
+        case .destructiveProminent:
+            return isDisabled ? Color.primary.opacity(0.07) : Color.red
         case .destructive:
             return isHovered && !isDisabled ? Color.red.opacity(0.15) : Color.clear
         case .standard:
@@ -843,7 +862,7 @@ public struct UniformIconButton: View {
     private var borderColor: Color {
         guard isHovered, !isDisabled else { return .clear }
         switch tone {
-        case .accentProminent:
+        case .accentProminent, .destructiveProminent:
             return Color.white.opacity(0.45)
         case .destructive:
             return Color.red.opacity(0.28)
