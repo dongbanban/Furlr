@@ -1,0 +1,651 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+import SwiftUI
+
+/// Tracks active shortcut recording monitor so closing Settings mid-recording always cleans up cleanly.
+@MainActor
+@Observable
+public final class HotkeyRecorderSession {
+    public private(set) var isRecording: Bool = false
+    private var monitor: Any?
+    private weak var hotkeyManager: HotkeyManager?
+
+    public init() {}
+
+    public func start(hotkeyManager: HotkeyManager, onCaptured: @escaping @MainActor (HotkeySpec) -> Void) {
+        stop()
+        self.hotkeyManager = hotkeyManager
+        self.isRecording = true
+        hotkeyManager.setSuspended(true, reason: .recordingShortcut)
+
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            if event.keyCode == 53 { // Escape cancels recording
+                self.stop()
+                return nil
+            }
+            let modifiers = HotkeySpec.carbonModifiers(from: event.modifierFlags)
+            guard modifiers != 0 else {
+                NSSound.beep()
+                return nil
+            }
+            let captured = HotkeySpec(keyCode: UInt32(event.keyCode), carbonModifiers: modifiers)
+            self.stop()
+            onCaptured(captured)
+            return nil
+        }
+    }
+
+    public func stop() {
+        isRecording = false
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        hotkeyManager?.setSuspended(false, reason: .recordingShortcut)
+    }
+}
+
+/// Window controller presenting the native macOS Settings Center.
+/// Automatically suspends the global hotkey while focused so `⌘A` never interferes with editing.
+@MainActor
+public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
+    private let registry: FeatureRegistry
+    private let hotkeyManager: HotkeyManager
+    private let recorderSession = HotkeyRecorderSession()
+
+    public init(registry: FeatureRegistry, hotkeyManager: HotkeyManager) {
+        self.registry = registry
+        self.hotkeyManager = hotkeyManager
+        super.init()
+    }
+
+    public func show() {
+        if let existing = window {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let rootView = SettingsCenterView(
+            registry: registry,
+            hotkeyManager: hotkeyManager,
+            recorderSession: recorderSession
+        )
+        let hostingController = NSHostingController(rootView: rootView)
+        let panel = NSWindow(contentViewController: hostingController)
+        panel.title = "Furlr 设置中心"
+        panel.styleMask = [.titled, .closable, .miniaturizable]
+        panel.setContentSize(NSSize(width: 660, height: 600))
+        panel.center()
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+
+        self.window = panel
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    public func windowDidBecomeKey(_ notification: Notification) {
+        // Only suspend global hotkey inside Settings when user explicitly configured `⌘A` (Select All conflict);
+        // default `⌃Z` and other shortcuts remain immediately triggerable even with Settings open.
+        if hotkeyManager.currentSpec == .selectAllConflictSpec {
+            hotkeyManager.setSuspended(true, reason: .settingsWindowActive)
+        }
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        recorderSession.stop()
+        hotkeyManager.setSuspended(false, reason: .settingsWindowActive)
+    }
+
+    public func windowDidMiniaturize(_ notification: Notification) {
+        recorderSession.stop()
+        hotkeyManager.setSuspended(false, reason: .settingsWindowActive)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        recorderSession.stop()
+        hotkeyManager.setSuspended(false, reason: .settingsWindowActive)
+    }
+}
+
+/// Top-level native tabbed Settings Center view following restrained macOS HIG.
+public struct SettingsCenterView: View {
+    @Bindable public var registry: FeatureRegistry
+    public let hotkeyManager: HotkeyManager
+    public let recorderSession: HotkeyRecorderSession
+
+    private enum Tab: String, CaseIterable, Identifiable {
+        case features = "功能模块"
+        case general = "通用与热键"
+        case defaults = "默认样式"
+
+        var id: String { rawValue }
+
+        var symbol: String {
+            switch self {
+            case .features: return "puzzlepiece.extension"
+            case .general: return "keyboard"
+            case .defaults: return "paintpalette"
+            }
+        }
+    }
+
+    @State private var selectedTab: Tab = .features
+
+    public init(
+        registry: FeatureRegistry,
+        hotkeyManager: HotkeyManager,
+        recorderSession: HotkeyRecorderSession = HotkeyRecorderSession()
+    ) {
+        self.registry = registry
+        self.hotkeyManager = hotkeyManager
+        self.recorderSession = recorderSession
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $selectedTab) {
+                ForEach(Tab.allCases) { tab in
+                    Label(tab.rawValue, systemImage: tab.symbol).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
+            .onChange(of: selectedTab) { _, _ in
+                recorderSession.stop()
+            }
+
+            Divider()
+
+            Group {
+                switch selectedTab {
+                case .features:
+                    FeaturesSettingsTab(registry: registry)
+                case .general:
+                    GeneralHotkeySettingsTab(
+                        registry: registry,
+                        hotkeyManager: hotkeyManager,
+                        recorderSession: recorderSession
+                    )
+                case .defaults:
+                    DefaultStylesSettingsTab(registry: registry)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 640, minHeight: 560)
+    }
+}
+
+// MARK: - Tab 1: Pluggable Features + Live Toolbar Preview
+
+private struct FeaturesSettingsTab: View {
+    @Bindable var registry: FeatureRegistry
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    HStack(alignment: .center, spacing: 12) {
+                        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+                           let appIcon = NSImage(contentsOf: iconURL) {
+                            Image(nsImage: appIcon)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 40, height: 40)
+                        } else {
+                            Image(systemName: "viewfinder")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                        }
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("核心底座（常驻启用）")
+                                .font(.headline)
+                            Text("全局热键多屏定格框选、选区内悬停 1 秒拖拽重定位、8 控制点微调（标注后自动锁定防偏移）、⌘Z / ⇧⌘Z 撤销重做以及纯内存无痕剪贴板输出始终可用。")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+
+                    HStack(spacing: 8) {
+                        Button("核心全功能") {
+                            registry.applyCoreFullPreset()
+                        }
+                        Button("全部模块开启") {
+                            registry.enableAllFeatures()
+                        }
+                        Button("纯净框选模式（一键全关）") {
+                            registry.applyPureSelectionPreset()
+                        }
+                        Spacer()
+                        Text("已启用 \(registry.enabledFeatures.count) / \(PluggableFeature.allCases.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                ForEach(FeatureGroup.allCases) { group in
+                    Section {
+                        ForEach(PluggableFeature.features(in: group)) { feature in
+                            Toggle(isOn: binding(for: feature)) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: feature.symbolName)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 20)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(feature.title)
+                                                .font(.body)
+                                            if let key = feature.shortcutKey {
+                                                Text(key.uppercased())
+                                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                                    .foregroundStyle(.secondary)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                            .fill(Color.primary.opacity(0.07))
+                                                    )
+                                            }
+                                        }
+                                        Text(feature.detailDescription)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            .toggleStyle(.switch)
+                        }
+                    } header: {
+                        Text(group.title)
+                    } footer: {
+                        Text(group.subtitle)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            Divider()
+
+            // Live Toolbar Preview reflecting real-time plugin toggles
+            VStack(spacing: 8) {
+                HStack {
+                    Text("悬浮工具栏实时预览")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if registry.isPureSelectionMode {
+                        Text("极致纯净框选态")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 20)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    FloatingToolbarView(
+                        registry: registry,
+                        activeTool: .pointer,
+                        activeColor: registry.defaultColor,
+                        activeStrokeWidth: registry.defaultStrokeWidth,
+                        activeFontSize: registry.defaultFontSize,
+                        canUndo: true,
+                        canRedo: false,
+                        isPreviewMode: true
+                    )
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 20)
+                }
+            }
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial)
+        }
+    }
+
+    private func binding(for feature: PluggableFeature) -> Binding<Bool> {
+        Binding(
+            get: { registry.isEnabled(feature) },
+            set: { registry.setEnabled(feature, $0) }
+        )
+    }
+}
+
+// MARK: - Tab 2: General, Hotkey Recorder, Launch at Login, Screen Permission
+
+private struct GeneralHotkeySettingsTab: View {
+    @Bindable var registry: FeatureRegistry
+    let hotkeyManager: HotkeyManager
+    let recorderSession: HotkeyRecorderSession
+
+    @State private var launchAtLogin: Bool = LaunchAtLoginService.isEnabled
+    @State private var launchStatus: LaunchAtLoginService.Status = LaunchAtLoginService.currentStatus()
+    @State private var hasScreenPermission: Bool = ScreenSnapshotService.hasScreenRecordingPermission()
+    @State private var launchAtLoginError: String?
+
+    var body: some View {
+        Form {
+            Section("全局截屏热键") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("唤起截屏快捷键")
+                        Text("点击右侧按钮录制任意自定义组合键（在文字标注输入框内会自动临时解绑）")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    HotkeyRecorderControl(
+                        spec: $registry.hotkeySpec,
+                        hotkeyManager: hotkeyManager,
+                        session: recorderSession
+                    )
+                    Button("恢复 ⌃Z") {
+                        recorderSession.stop()
+                        registry.hotkeySpec = .defaultCapture
+                    }
+                    .disabled(registry.hotkeySpec == .defaultCapture)
+                }
+
+                HStack(spacing: 8) {
+                    if hotkeyManager.isUserPaused {
+                        Image(systemName: "pause.circle.fill")
+                            .foregroundStyle(.secondary)
+                        Text("全局热键已手动挂起")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if !hotkeyManager.isRegistered && hotkeyManager.suspendReasons.isEmpty {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("热键 \(registry.hotkeySpec.displayString) 注册失败（错误码 \(hotkeyManager.lastRegistrationStatus)），可能与其他应用冲突，请更换组合键")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text("全局热键 \(registry.hotkeySpec.displayString) 已注册并就绪")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("重新注册") {
+                        hotkeyManager.clearWindowFocusSuspensions()
+                        hotkeyManager.reRegisterIfNeeded()
+                    }
+                    .controlSize(.small)
+                }
+
+                    Toggle(
+                        "临时挂起全局热键",
+                        isOn: Binding(
+                            get: { hotkeyManager.isUserPaused },
+                            set: { hotkeyManager.setSuspended($0, reason: .userPaused) }
+                        )
+                    )
+                }
+
+                Section("工作台行为") {
+                    Toggle(
+                        "截屏时自动临时隐藏工作台窗口",
+                        isOn: $registry.autoHideWorkbenchOnCapture
+                    )
+                    Text("避免打开的工作台遮挡屏幕目标内容，截屏结束后自动恢复显示")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+            Section("系统集成") {
+                Toggle(
+                    "登录 macOS 时自动启动 Furlr",
+                    isOn: Binding(
+                        get: { launchAtLogin },
+                        set: { newValue in
+                            updateLaunchAtLogin(newValue)
+                        }
+                    )
+                )
+
+                HStack {
+                    Text(launchStatus.descriptionText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if launchStatus == .requiresApproval {
+                        Button("打开登录项设置") {
+                            LaunchAtLoginService.openLoginItemsSettings()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
+                if let error = launchAtLoginError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section("权限状态（最小权限模型）") {
+                HStack {
+                    Image(systemName: hasScreenPermission ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(hasScreenPermission ? Color.green : Color.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("录屏与系统音频录音")
+                        Text(hasScreenPermission ? "已授权，可直接零延迟定格屏幕" : "未授权，截屏前需在系统设置中开启权限")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("刷新状态") {
+                        hasScreenPermission = ScreenSnapshotService.hasScreenRecordingPermission()
+                    }
+                    if !hasScreenPermission {
+                        Button("前往授权") {
+                            ScreenSnapshotService.requestScreenRecordingPermission()
+                            ScreenSnapshotService.openScreenRecordingSettings()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            hasScreenPermission = ScreenSnapshotService.hasScreenRecordingPermission()
+            launchStatus = LaunchAtLoginService.currentStatus()
+            launchAtLogin = (launchStatus == .enabled)
+        }
+    }
+
+    private func updateLaunchAtLogin(_ enabled: Bool) {
+        launchAtLoginError = nil
+        do {
+            try LaunchAtLoginService.setEnabled(enabled)
+        } catch {
+            launchAtLoginError = "更新开机自启失败：\(error.localizedDescription)"
+        }
+        launchStatus = LaunchAtLoginService.currentStatus()
+        launchAtLogin = (launchStatus == .enabled)
+    }
+}
+
+/// Click-to-record keyboard shortcut control backed by `HotkeyRecorderSession`.
+private struct HotkeyRecorderControl: View {
+    @Binding var spec: HotkeySpec
+    let hotkeyManager: HotkeyManager
+    let session: HotkeyRecorderSession
+
+    var body: some View {
+        Button {
+            if session.isRecording {
+                session.stop()
+            } else {
+                session.start(hotkeyManager: hotkeyManager) { captured in
+                    spec = captured
+                    if captured != .selectAllConflictSpec {
+                        hotkeyManager.setSuspended(false, reason: .settingsWindowActive)
+                    }
+                }
+            }
+        } label: {
+            Text(session.isRecording ? "请按下组合键…" : spec.displayString)
+                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                .frame(minWidth: 92)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(session.isRecording ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(session.isRecording ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 0.75)
+                )
+        }
+        .buttonStyle(.plain)
+        .onDisappear {
+            session.stop()
+        }
+    }
+}
+
+// MARK: - Tab 3: Default Annotation Styles
+
+private struct DefaultStylesSettingsTab: View {
+    @Bindable var registry: FeatureRegistry
+
+    var body: some View {
+        Form {
+            Section("默认标注外观") {
+                HStack {
+                    Text("默认标注颜色")
+                    Spacer()
+                    HStack(spacing: 6) {
+                        ForEach(AnnotationColorPreset.standardPalette) { preset in
+                            let isSelected = registry.defaultColor.hexString == preset.hexString
+                            Button {
+                                registry.defaultColor = preset
+                            } label: {
+                                Circle()
+                                    .fill(preset.swiftUIColor)
+                                    .frame(width: 18, height: 18)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(
+                                                isSelected ? Color.accentColor : Color.primary.opacity(0.22),
+                                                lineWidth: isSelected ? 2 : 0.75
+                                            )
+                                    )
+                                    .frame(width: 24, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .overlay(
+                                AlwaysActiveHoverDetector(tooltipTitle: "默认颜色：\(preset.name) (\(preset.hexString))") { _ in }
+                            )
+                        }
+
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.14))
+                            .frame(width: 0.5, height: 16)
+                            .padding(.horizontal, 2)
+
+                        ColorPicker(
+                            "",
+                            selection: Binding(
+                                get: { registry.defaultColor.swiftUIColor },
+                                set: { newColor in
+                                    registry.defaultColor = AnnotationColorPreset.from(nsColor: NSColor(newColor))
+                                }
+                            ),
+                            supportsOpacity: false
+                        )
+                        .labelsHidden()
+                        .overlay(
+                            AlwaysActiveHoverDetector(
+                                tooltipTitle: "RGB 自由取色",
+                                tooltipDetail: "点击打开系统调色盘选择任意颜色"
+                            ) { _ in }
+                        )
+
+                        Text(registry.defaultColor.hexString)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 60, alignment: .trailing)
+                    }
+                }
+
+                Picker("默认线条粗细", selection: $registry.defaultStrokeWidth) {
+                    ForEach(StrokeWidthPreset.allCases) { preset in
+                        Text("\(preset.title) (\(Int(preset.lineWidth))pt)").tag(preset)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                HStack {
+                    Text("默认文字字号")
+                    Spacer()
+                    Slider(
+                        value: Binding(
+                            get: { min(max(12.0, registry.defaultFontSize), 32.0) },
+                            set: { registry.defaultFontSize = $0.rounded() }
+                        ),
+                        in: 12...32
+                    )
+                    .frame(width: 180)
+                    Text("\(Int(min(max(12.0, registry.defaultFontSize), 32.0).rounded())) px")
+                        .font(.system(.body, design: .monospaced))
+                        .frame(width: 48, alignment: .trailing)
+                }
+            }
+
+            Section("高亮、马赛克与衬底行为") {
+                Picker("高亮工具形态", selection: $registry.highlightMode) {
+                    ForEach(HighlightMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+
+                Picker("马赛克打码风格", selection: $registry.mosaicStyle) {
+                    ForEach(MosaicStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                HStack {
+                    Text(registry.mosaicStyle == .blur ? "高斯模糊强度" : "马赛克像素颗粒大小")
+                    Spacer()
+                    Slider(
+                        value: Binding(
+                            get: { registry.mosaicPixelScale },
+                            set: { registry.mosaicPixelScale = $0.rounded() }
+                        ),
+                        in: 6...28
+                    )
+                    .frame(width: 180)
+                    Text("\(Int(registry.mosaicPixelScale.rounded())) px")
+                        .font(.system(.body, design: .monospaced))
+                        .frame(width: 48, alignment: .trailing)
+                }
+
+                Picker("窗口衬底风格", selection: $registry.backdropPreset) {
+                    ForEach(BackdropPreset.allCases) { preset in
+                        Text(preset.title).tag(preset)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}

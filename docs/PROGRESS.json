@@ -1,0 +1,60 @@
+{
+  "project": "Furlr",
+  "all_completed": true,
+  "notification": {
+    "recipient": "21538788@qq.com",
+    "sent": false,
+    "reason": "No mail plugin (e.g. Gmail) or local SMTP/Mail.app account is configured on this machine."
+  },
+  "stage_order": ["M1", "M2", "M3", "M4", "M5", "M6"],
+  "stages": {
+    "M1": {
+      "priority": 1,
+      "title": "M1：核心底座 + 设置中心与插件框架",
+      "scope": "菜单栏常驻(LSUIElement)、全局热键(默认 ⌘A 可改且输入态自动挂起)、设置中心(原生分组表单+模块插拔开关+工具栏实时预览)、多屏瞬时定格框选(8控制点微调)与确定写入剪贴板",
+      "status": "completed",
+      "verified": true,
+      "notes": "Completed M1 core baseline: Package.swift (Swift 6.2 / macOS 26+), LSUIElement menu bar app, Carbon global hotkey (default ⌘A with multi-reason auto-suspension), FeatureRegistry + Settings Center (3 native grouped tabs + live toolbar preview), ScreenCaptureKit multi-display snapshot, SelectionOverlayWindow + 8-handle SelectionGeometry, and zero-trace Retina ClipboardWriter. Verified via swift build (0 warnings) and 11/11 Swift Testing unit tests passing."
+    },
+    "M2": {
+      "priority": 2,
+      "title": "M2：5 类可插拔标注 + 二次编辑撤销引擎",
+      "scope": "矩形、箭头、高亮(默认自由涂抹+Shift锁水平直线)、文字、惰性马赛克及可插拔调色板，打通底座点选拖动、控制点缩放、改色与 ⌘Z/⇧⌘Z 快照撤销重做",
+      "status": "completed",
+      "verified": true,
+      "notes": "Completed M2 non-destructive annotation engine: AnnotationItem (rectangle, tapered arrow, freehand/Shift-locked & rect .multiply highlight, CoreText inline NSTextView text, lazy CIPixellate mosaic, forward-compatible counter), AnnotationDocument (hit-testing, secondary drag/resize, recolor, delete, snapshot Undo/Redo), CompositeRenderer (Retina offscreen compositor + LazyMosaicCache), and full overlay/coordinator wiring with hotkey auto-suspension during text editing. Verified via 16/16 Swift Testing unit tests passing with 0 warnings."
+    },
+    "M3": {
+      "priority": 3,
+      "title": "M3：可插拔手动纵向长截屏",
+      "scope": "鼠标穿透边框、SCStream 选区流采集、ScrollStitcher 智能去顶底栏与滚动条位移拼接、实时预览浮窗与长图可滚动标注窗口",
+      "status": "completed",
+      "verified": true,
+      "notes": "Completed M3 pluggable manual vertical scrolling capture: ScrollStitcher (Vision VNTranslationalImageRegistrationRequest + pixel-verified overlap MAD, right scrollbar strip exclusion, automatic sticky header/footer detection & deduplication, upward rollback suppression, lazy allocation), RegionStreamService (30fps SCStream region capture excluding Furlr overlay/HUD windows), ScrollCaptureHUDPanel (edge-flipping live preview HUD), and LongImageEditorWindow (adaptive scrollable Retina editor reusing AnnotationCanvasView & FloatingToolbarView). Verified via 20/20 Swift Testing unit tests passing with 0 warnings."
+    },
+    "M4": {
+      "priority": 4,
+      "title": "M4：UI 细节打磨、开机自启与内存压测",
+      "scope": "开机自启(SMAppService)、屏幕边缘工具栏自动翻转避让、复制完成克制轻反馈、Furlr.app 打包脚本及纯内存零泄漏验证",
+      "status": "completed",
+      "verified": true,
+      "notes": "Completed M4 polish & verification: LaunchAtLoginService (SMAppService.mainApp with approval/settings guidance), FeedbackToastHUD (restrained native .regularMaterial auto-dismissing copy toast), scripts/package_app.sh (release arm64 Furlr.app bundle with plutil lint + strict ad-hoc codesign verification, 1.8 MB binary), multi-display edge-flip verification, and MemoryStressTests (zero retain cycles + 20-cycle Retina annotation/mosaic/scroll stress bounded footprint). Verified via 23/23 Swift Testing tests and Release Furlr.app build."
+    },
+    "M5": {
+      "priority": 5,
+      "title": "M5：原生亮点扩展插件包（第一批）",
+      "scope": "按可插拔规范接入：递增步骤序号贴纸、离线 OCR + 二维码直读、屏幕悬浮贴图半透明对比、敏感信息智能打码、放大镜吸色与像素测距尺、窗口磁吸抠图与美观衬底",
+      "status": "completed",
+      "verified": true,
+      "notes": "Completed M5 batch-1 native pluggable extensions: tool.counter (auto-renumbering step badges), plugin.ocr (Vision VNRecognizeTextRequest + VNDetectBarcodesRequest offline OCR & QR reader), plugin.pin (PinOverlayWindow floating panel with scroll-wheel 0.15-1.0 opacity diffing & zero-trace close), plugin.smartRedact (Vision + NSDataDetector + Regex auto-generating editable mosaic items), plugin.inspector (PixelInspectorEngine direct CGImage pixel HEX sampler + 4-way edge spacing ruler + loupe HUD), and plugin.backdrop (SCShareableContent magnetic window snap + restrained rounded-shadow gradient backdrop compositor). Verified via 30/30 Swift Testing unit tests passing in 0.96s with 0 warnings."
+    },
+    "M6": {
+      "priority": 6,
+      "title": "M6：高阶原生 AI 视觉插件包",
+      "scope": "按可插拔规范接入：表格截图结构还原(HTML/TSV/Markdown，非表格选区明确提示)、一键前景主体免抠透明贴纸",
+      "status": "completed",
+      "verified": true,
+      "notes": "Completed M6 high-order native AI vision plugins (TableExtractPlugin with strict multi-row/column validation & in-selection unsupported feedback, SubjectLiftPlugin with alpha-trimmed PNG; translation plugin removed per user request), full 20-item adversarial code audit across M1-M6, and post-launch UX refinements (immediate toolbar display, ScreenCaptureKit direct permission check, EventDispatcherTarget hotkey reliability with didResignActive/didWake self-healing & live status indicator, .activeAlways hover tooltips, clean white inline text box with draw-time CJK/IME-aware placeholder & compact pill, flicker-free Retina checkerboard mosaic & hover cursors via .cursorUpdate, enlarged 32pt counter badges with separated outer-rim close button & auto-renumbering, Pin 50% screen-edge clamping, and selection-anchored in-overlay FeedbackToastHUD). Verified via 50/50 Swift Testing tests (0 warnings) and signed Release Furlr.app build."
+    }
+  }
+}
