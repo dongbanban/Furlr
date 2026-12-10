@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// Independent resizable/draggable/minimizable/maximizable window hosting the Workbench UI.
@@ -46,6 +47,9 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     private let enlargedBridge = WorkbenchEnlargedEditorBridge()
     private var window: WorkbenchWindow?
     private var wasVisibleBeforeCapture: Bool = false
+    /// Window IDs (Workbench + any attached popovers/child windows) temporarily hidden for an
+    /// active capture session so `ScreenSnapshotService` can also hardware-exclude them.
+    public private(set) var hiddenWindowIDsForActiveCapture: Set<CGWindowID> = []
 
     public var isWindowVisible: Bool {
         window?.isVisible == true
@@ -62,6 +66,9 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         guard registry.isEnabled(.workbench) else { return }
 
         if let existing = window {
+            hiddenWindowIDsForActiveCapture.removeAll()
+            existing.animationBehavior = .none
+            existing.alphaValue = 1
             existing.makeKeyAndOrderFront(nil)
             if let app = NSApp {
                 app.activate(ignoringOtherApps: true)
@@ -86,6 +93,7 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         panel.minSize = NSSize(width: 560, height: 460)
         panel.center()
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.delegate = self
         panel.enlargedBridge = enlargedBridge
         panel.isEnlargedEditorActive = { [weak self] in
@@ -114,23 +122,49 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    /// Temporarily hides the Workbench window during a capture session without discarding state,
-    /// so it never obscures the desktop region being captured.
-    public func temporarilyHideForCapture() {
+    /// Temporarily hides the Workbench window (and any attached child popovers) with zero fade
+    /// animation during a capture session without discarding state, and returns their `CGWindowID`s
+    /// so ScreenCaptureKit also hardware-excludes them from the frozen frame with 0ms delay.
+    @discardableResult
+    public func temporarilyHideForCapture() -> Set<CGWindowID> {
         guard registry.autoHideWorkbenchOnCapture, let window, window.isVisible else {
             wasVisibleBeforeCapture = false
-            return
+            hiddenWindowIDsForActiveCapture.removeAll()
+            return []
         }
         wasVisibleBeforeCapture = true
+        store.isBatchDeleteConfirmationPresented = false
+        var excluded: Set<CGWindowID> = []
+        if window.windowNumber > 0 {
+            excluded.insert(CGWindowID(window.windowNumber))
+        }
+        if let children = window.childWindows {
+            for child in children {
+                if child.windowNumber > 0 {
+                    excluded.insert(CGWindowID(child.windowNumber))
+                }
+                child.animationBehavior = .none
+                child.alphaValue = 0
+                child.orderOut(nil)
+            }
+        }
+        window.animationBehavior = .none
+        window.alphaValue = 0
         window.orderOut(nil)
+        CATransaction.flush()
+        hiddenWindowIDsForActiveCapture = excluded
+        return excluded
     }
 
     /// Restores the Workbench window if it was temporarily hidden for capture.
     public func restoreAfterCaptureIfNeeded() {
+        hiddenWindowIDsForActiveCapture.removeAll()
         guard wasVisibleBeforeCapture else { return }
         wasVisibleBeforeCapture = false
-        guard registry.isEnabled(.workbench) else { return }
-        window?.orderFront(nil)
+        guard registry.isEnabled(.workbench), let window else { return }
+        window.animationBehavior = .none
+        window.alphaValue = 1
+        window.orderFront(nil)
     }
 
     /// Handles Normal Gallery keyboard shortcuts for batch selection and deletion:
@@ -202,10 +236,12 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     /// Hides the Workbench window without discarding in-memory screenshots.
     public func hide() {
         wasVisibleBeforeCapture = false
+        hiddenWindowIDsForActiveCapture.removeAll()
         enlargedBridge.teardown()
         store.enlargedItemID = nil
         store.exitBatchSelection()
         hotkeyManager.setSuspended(false, reason: .textInputActive)
+        window?.animationBehavior = .none
         window?.orderOut(nil)
     }
 
@@ -215,6 +251,8 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
 
     /// Fully tears down the window and clears all in-memory Workbench images/caches.
     public func tearDownAndClear() {
+        wasVisibleBeforeCapture = false
+        hiddenWindowIDsForActiveCapture.removeAll()
         enlargedBridge.teardown()
         hotkeyManager.setSuspended(false, reason: .textInputActive)
         if let window {

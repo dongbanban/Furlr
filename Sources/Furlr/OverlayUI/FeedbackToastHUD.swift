@@ -11,6 +11,11 @@ public final class FeedbackToastHUD {
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
 
+    public var activeWindowID: CGWindowID? {
+        guard let panel, panel.isVisible, panel.windowNumber > 0 else { return nil }
+        return CGWindowID(panel.windowNumber)
+    }
+
     public init() {}
 
     /// Pure deterministic origin placement (AppKit global screen coordinates).
@@ -96,6 +101,7 @@ public final class FeedbackToastHUD {
         hudPanel.ignoresMouseEvents = !hasAction
         hudPanel.hidesOnDeactivate = false
         hudPanel.isReleasedWhenClosed = false
+        hudPanel.animationBehavior = .none
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         hudPanel.contentView = host
         hudPanel.alphaValue = 0

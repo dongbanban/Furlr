@@ -217,6 +217,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         coordinator.onBeforeCaptureSession = { [weak self] in
             self?.workbenchController.temporarilyHideForCapture()
         }
+        coordinator.onCollectExcludedWindowIDs = { [weak self] in
+            self?.workbenchController.hiddenWindowIDsForActiveCapture ?? []
+        }
         coordinator.onAfterCaptureSession = { [weak self] in
             self?.workbenchController.restoreAfterCaptureIfNeeded()
         }

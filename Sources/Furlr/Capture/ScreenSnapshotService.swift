@@ -67,12 +67,19 @@ public enum ScreenSnapshotService {
     /// Captures all online displays concurrently at native Retina resolution without disk writes.
     /// Queries ScreenCaptureKit directly rather than pre-blocking on `CGPreflightScreenCaptureAccess()`,
     /// avoiding stale-preflight false negatives on macOS 15+/26+/27+.
+    /// Any window IDs in `excludingWindowNumbers` are excluded at the ScreenCaptureKit compositor level
+    /// so freshly hidden utility windows (e.g. Workbench or tooltips) never ghost into the snapshot.
     @MainActor
-    public static func captureAllDisplays() async throws -> [CapturedDisplay] {
+    public static func captureAllDisplays(
+        excludingWindowNumbers: Set<CGWindowID> = []
+    ) async throws -> [CapturedDisplay] {
         let screenInfoByID = collectScreenDescriptors()
         let content: SCShareableContent
         do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            content = try await SCShareableContent.excludingDesktopWindows(
+                false,
+                onScreenWindowsOnly: excludingWindowNumbers.isEmpty
+            )
         } catch {
             let nsError = error as NSError
             if nsError.domain == SCStreamErrorDomain, nsError.code == SCStreamError.userDeclined.rawValue {
@@ -88,6 +95,9 @@ public enum ScreenSnapshotService {
             throw ScreenSnapshotError.noDisplaysFound
         }
 
+        let excludedSCWindows: [SCWindow] = excludingWindowNumbers.isEmpty
+            ? []
+            : content.windows.filter { excludingWindowNumbers.contains($0.windowID) }
         let displays = content.displays
         return try await withThrowingTaskGroup(of: CapturedDisplay?.self) { group in
             for scDisplay in displays {
@@ -100,9 +110,11 @@ public enum ScreenSnapshotService {
                     height: CGFloat(scDisplay.height)
                 )
                 let scaleFactor = descriptor?.scaleFactor ?? 2.0
+                let filterBox = SendableContentFilter(
+                    filter: SCContentFilter(display: scDisplay, excludingWindows: excludedSCWindows)
+                )
 
                 group.addTask {
-                    let filter = SCContentFilter(display: scDisplay, excludingWindows: [])
                     let config = SCStreamConfiguration()
                     config.width = max(1, Int((screenFrame.width * scaleFactor).rounded()))
                     config.height = max(1, Int((screenFrame.height * scaleFactor).rounded()))
@@ -111,7 +123,7 @@ public enum ScreenSnapshotService {
                     config.captureResolution = .best
 
                     let cgImage = try await SCScreenshotManager.captureImage(
-                        contentFilter: filter,
+                        contentFilter: filterBox.filter,
                         configuration: config
                     )
                     return CapturedDisplay(
@@ -135,6 +147,10 @@ public enum ScreenSnapshotService {
             }
             return results.sorted { $0.screenFrame.minX < $1.screenFrame.minX }
         }
+    }
+
+    private struct SendableContentFilter: @unchecked Sendable {
+        let filter: SCContentFilter
     }
 
     private struct ScreenDescriptor: Sendable {

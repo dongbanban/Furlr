@@ -57,6 +57,10 @@ public final class CaptureSessionCoordinator {
     /// Invoked right before screen freeze starts (e.g. to temporarily hide the Workbench window).
     public var onBeforeCaptureSession: (() -> Void)?
 
+    /// Optional provider returning window IDs that must be hardware-excluded by ScreenCaptureKit
+    /// during the upcoming screen freeze (e.g. an auto-hidden Workbench window & attached popovers).
+    public var onCollectExcludedWindowIDs: (() -> Set<CGWindowID>)?
+
     /// Invoked after a capture session finishes or cancels (e.g. to restore the Workbench window).
     public var onAfterCaptureSession: (() -> Void)?
 
@@ -113,7 +117,24 @@ public final class CaptureSessionCoordinator {
             previousFrontmostApp = nil
         }
 
+        var excludedWindowIDs: Set<CGWindowID> = []
+        if let id = FloatingHoverTooltipManager.shared.activeWindowID {
+            excludedWindowIDs.insert(id)
+        }
+        if let id = HoverSaveFormatMenuManager.shared.activeWindowID {
+            excludedWindowIDs.insert(id)
+        }
+        if let id = FeedbackToastHUD.shared.activeWindowID {
+            excludedWindowIDs.insert(id)
+        }
+        FloatingHoverTooltipManager.shared.hide()
+        HoverSaveFormatMenuManager.shared.dismissImmediately()
+        FeedbackToastHUD.shared.dismissImmediately()
+
         onBeforeCaptureSession?()
+        if let extraExcluded = onCollectExcludedWindowIDs?() {
+            excludedWindowIDs.formUnion(extraExcluded)
+        }
 
         state = .capturing
         lastErrorMessage = nil
@@ -124,10 +145,13 @@ public final class CaptureSessionCoordinator {
         activePluginFeatures = []
         hotkeyManager.setSuspended(true, reason: .captureSessionActive)
 
+        let capturedExcludedWindowIDs = excludedWindowIDs
         let task = Task { [weak self] in
             guard let self else { return }
             do {
-                let displays = try await ScreenSnapshotService.captureAllDisplays()
+                let displays = try await ScreenSnapshotService.captureAllDisplays(
+                    excludingWindowNumbers: capturedExcludedWindowIDs
+                )
                 guard !Task.isCancelled, self.sessionGeneration == generation else { return }
                 self.presentOverlays(for: displays, generation: generation)
             } catch {

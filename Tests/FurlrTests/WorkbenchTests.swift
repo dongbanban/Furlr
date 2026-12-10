@@ -804,4 +804,40 @@ struct WorkbenchTests {
         #expect(!controller.handleGalleryKeyEvent(keyCode: 0, charactersIgnoringModifiers: "a", modifiers: .command, isKeyEquivalent: true))
         #expect(!store.isBatchSelecting)
     }
+
+    @Test("WorkbenchWindowController hides immediately without animation for capture, exports excluded window IDs, and restores cleanly")
+    func workbenchInstantAutoHideForCapture() {
+        _ = NSApplication.shared
+        let store = WorkbenchStore()
+        let registry = FeatureRegistry(defaults: makeIsolatedDefaults())
+        let hotkeyManager = HotkeyManager()
+        let controller = WorkbenchWindowController(
+            store: store,
+            registry: registry,
+            hotkeyManager: hotkeyManager
+        )
+
+        registry.autoHideWorkbenchOnCapture = true
+        controller.show()
+        #expect(controller.isWindowVisible)
+
+        let excluded = controller.temporarilyHideForCapture()
+        #expect(!controller.isWindowVisible)
+        #expect(!excluded.isEmpty)
+        #expect(controller.hiddenWindowIDsForActiveCapture == excluded)
+
+        controller.restoreAfterCaptureIfNeeded()
+        #expect(controller.isWindowVisible)
+        #expect(controller.hiddenWindowIDsForActiveCapture.isEmpty)
+
+        // When auto-hide is disabled, Workbench stays visible and exports no excluded window IDs
+        registry.autoHideWorkbenchOnCapture = false
+        let keptExcluded = controller.temporarilyHideForCapture()
+        #expect(controller.isWindowVisible)
+        #expect(keptExcluded.isEmpty)
+        #expect(controller.hiddenWindowIDsForActiveCapture.isEmpty)
+
+        controller.tearDownAndClear()
+        #expect(!controller.isWindowVisible)
+    }
 }

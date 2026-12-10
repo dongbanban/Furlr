@@ -141,6 +141,11 @@ public final class FloatingHoverTooltipManager {
     public private(set) var activeTitle: String?
     public private(set) var activeDetail: String?
 
+    public var activeWindowID: CGWindowID? {
+        guard let panel, panel.isVisible, panel.windowNumber > 0 else { return nil }
+        return CGWindowID(panel.windowNumber)
+    }
+
     public init() {}
 
     public func show(
@@ -196,6 +201,7 @@ public final class FloatingHoverTooltipManager {
             tooltipPanel.ignoresMouseEvents = true
             tooltipPanel.hidesOnDeactivate = false
             tooltipPanel.isReleasedWhenClosed = false
+            tooltipPanel.animationBehavior = .none
             tooltipPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             tooltipPanel.contentView = host
             panel = tooltipPanel
@@ -260,6 +266,11 @@ public final class HoverSaveFormatMenuManager {
 
     public var isMenuVisible: Bool {
         panel?.isVisible == true
+    }
+
+    public var activeWindowID: CGWindowID? {
+        guard let panel, panel.isVisible, panel.windowNumber > 0 else { return nil }
+        return CGWindowID(panel.windowNumber)
     }
 
     public func dismissImmediately() {
@@ -333,6 +344,7 @@ public final class HoverSaveFormatMenuManager {
             menuPanel.ignoresMouseEvents = false
             menuPanel.hidesOnDeactivate = false
             menuPanel.isReleasedWhenClosed = false
+            menuPanel.animationBehavior = .none
             menuPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             menuPanel.contentView = host
             panel = menuPanel
