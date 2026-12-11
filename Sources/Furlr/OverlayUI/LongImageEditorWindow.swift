@@ -36,6 +36,19 @@ public enum ImageEditorSourceKind: Equatable, Sendable {
 /// so all enabled annotation modules work identically to static screenshots.
 @MainActor
 public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
+    /// Deterministic initial/minimum content dimensions and bottom toolbar dock height for the editor window.
+    public struct WindowLayoutMetrics: Equatable, Sendable {
+        public let initialContentSize: CGSize
+        public let minContentSize: CGSize
+        public let bottomDockHeight: CGFloat
+
+        public init(initialContentSize: CGSize, minContentSize: CGSize, bottomDockHeight: CGFloat) {
+            self.initialContentSize = initialContentSize
+            self.minContentSize = minContentSize
+            self.bottomDockHeight = bottomDockHeight
+        }
+    }
+
     public let sourceKind: ImageEditorSourceKind
     private var stitchedImage: CGImage?
     private let logicalSize: CGSize
@@ -46,8 +59,12 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private let scrollView = NSScrollView()
     private let documentContainerView: LongImageDocumentView
     private let annotationCanvas: AnnotationCanvasView
+    private var editorRootView: LongImageEditorRootView?
     private var toolbarHostView: NSHostingView<FloatingToolbarView>?
     private var tooltipHostView: PassthroughTooltipHostView?
+    private var currentToolbarSize: CGSize = .zero
+    private var currentBottomDockHeight: CGFloat = 64.0
+    private var hasCompletedInitialLayout: Bool = false
 
     private var activeTool: ActiveTool = .pointer
     private var activeColor: AnnotationColorPreset
@@ -59,6 +76,16 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private var onConfirmSaveToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)?
     private var onFinished: (() -> Void)?
 
+    /// Current floating toolbar frame inside `contentView` bounds (exposed for geometry verification).
+    public var toolbarFrameInContentView: CGRect? {
+        toolbarHostView?.frame
+    }
+
+    /// Current image scroll viewport frame inside `contentView` bounds (exposed for geometry verification).
+    public var scrollViewFrameInContentView: CGRect {
+        scrollView.frame
+    }
+
     public static func disabledActionPlugins(for sourceKind: ImageEditorSourceKind) -> Set<PluggableFeature> {
         switch sourceKind {
         case .longScreenshot:
@@ -66,6 +93,84 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         case .clipboardImage, .pinnedImage:
             return []
         }
+    }
+
+    /// Computes roomy initial and minimum content dimensions that always accommodate the full
+    /// floating toolbar with generous horizontal breathing room while staying within `screenVisibleFrame`.
+    public static func preferredWindowMetrics(
+        logicalImageSize: CGSize,
+        toolbarSize: CGSize,
+        screenVisibleFrame: CGRect,
+        titleBarHeight: CGFloat = 32.0
+    ) -> WindowLayoutMetrics {
+        let safeToolbarWidth = max(0, ceil(toolbarSize.width))
+        let safeToolbarHeight = max(0, ceil(toolbarSize.height))
+        let safeImageWidth = max(0, ceil(logicalImageSize.width))
+        let safeImageHeight = max(0, ceil(logicalImageSize.height))
+        let safeTitleBar = max(0, ceil(titleBarHeight))
+
+        let bottomDockHeight = max(64.0, safeToolbarHeight + 24.0)
+        let toolbarMinHorizontalMargin: CGFloat = 24.0
+        let toolbarComfortableHorizontalMargin: CGFloat = 40.0
+        let canvasHorizontalPadding: CGFloat = 64.0
+        let canvasVerticalPadding: CGFloat = 48.0
+
+        let baselineMinWidth: CGFloat = 560.0
+        let baselineMinHeight: CGFloat = 460.0
+        let comfortableInitialMinWidth: CGFloat = 760.0
+        let comfortableInitialMinHeight: CGFloat = 540.0
+
+        let maxScreenContentWidth = max(320.0, floor(screenVisibleFrame.width - 24.0))
+        let maxScreenContentHeight = max(280.0, floor(screenVisibleFrame.height - safeTitleBar - 24.0))
+
+        let desiredMinWidth = max(baselineMinWidth, safeToolbarWidth + toolbarMinHorizontalMargin * 2.0)
+        let minWidth = min(desiredMinWidth, maxScreenContentWidth)
+        let minHeight = min(baselineMinHeight, maxScreenContentHeight)
+
+        let preferredMaxInitialWidth = max(
+            minWidth,
+            min(maxScreenContentWidth, floor(screenVisibleFrame.width * 0.88))
+        )
+        let preferredMaxInitialHeight = max(
+            minHeight,
+            min(maxScreenContentHeight, floor(screenVisibleFrame.height * 0.88 - safeTitleBar))
+        )
+
+        let desiredInitialWidth = max(
+            safeImageWidth + canvasHorizontalPadding,
+            safeToolbarWidth + toolbarComfortableHorizontalMargin * 2.0,
+            comfortableInitialMinWidth,
+            minWidth
+        )
+        let desiredInitialHeight = max(
+            safeImageHeight + bottomDockHeight + canvasVerticalPadding,
+            comfortableInitialMinHeight,
+            minHeight
+        )
+
+        let initialWidth = min(desiredInitialWidth, preferredMaxInitialWidth)
+        let initialHeight = min(desiredInitialHeight, preferredMaxInitialHeight)
+
+        return WindowLayoutMetrics(
+            initialContentSize: CGSize(width: initialWidth, height: initialHeight),
+            minContentSize: CGSize(width: minWidth, height: minHeight),
+            bottomDockHeight: bottomDockHeight
+        )
+    }
+
+    /// Computes the exact pixel-aligned frame keeping the bottom floating toolbar strictly centered
+    /// horizontally inside `contentBounds` and vertically centered inside the bottom dock area.
+    public static func toolbarFrame(
+        for toolbarSize: CGSize,
+        in contentBounds: CGRect,
+        bottomDockHeight: CGFloat = 64.0
+    ) -> CGRect {
+        let width = max(0, ceil(toolbarSize.width))
+        let height = max(0, ceil(toolbarSize.height))
+        let dockHeight = max(bottomDockHeight, height + 24.0)
+        let x = ((contentBounds.width - width) / 2.0).rounded()
+        let y = max(12.0, ((dockHeight - height) / 2.0).rounded())
+        return CGRect(x: x, y: y, width: width, height: height)
     }
 
     private var disabledActionPlugins: Set<PluggableFeature> {
@@ -115,17 +220,15 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         )
 
         let screenVisible = Self.activeMouseScreenVisibleFrame()
-        let windowWidth = min(max(logicalSize.width + 48, 480), screenVisible.width * 0.85)
-        let windowHeight = min(max(logicalSize.height + 92, 420), screenVisible.height * 0.86)
-        let windowRect = CGRect(
-            x: screenVisible.midX - windowWidth / 2,
-            y: screenVisible.midY - windowHeight / 2,
-            width: windowWidth,
-            height: windowHeight
+        let initialSeedRect = CGRect(
+            x: screenVisible.midX - 380,
+            y: screenVisible.midY - 270,
+            width: 760,
+            height: 540
         )
 
         super.init(
-            contentRect: windowRect,
+            contentRect: initialSeedRect,
             styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -138,6 +241,10 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         setupContentHierarchy()
         wireCallbacks()
         refreshToolbar()
+        applyInitialWindowGeometry(within: screenVisible)
+        hasCompletedInitialLayout = true
+        layoutEditorSubviews()
+        applyInitialViewportLayout()
     }
 
     private static func activeMouseScreenVisibleFrame() -> CGRect {
@@ -148,17 +255,91 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         return NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
     }
 
+    private func currentTitleBarHeight() -> CGFloat {
+        let probeContent = CGRect(x: 0, y: 0, width: 400, height: 400)
+        return max(0, frameRect(forContentRect: probeContent).height - probeContent.height)
+    }
+
+    private func centeredWindowFrame(
+        forContentSize contentSize: CGSize,
+        within visibleFrame: CGRect,
+        preservingCurrentCenter: Bool
+    ) -> CGRect {
+        let targetFrameSize = frameRect(forContentRect: CGRect(origin: .zero, size: contentSize)).size
+        let centerX = preservingCurrentCenter ? frame.midX : visibleFrame.midX
+        let centerY = preservingCurrentCenter ? frame.midY : visibleFrame.midY
+        let rawX = centerX - targetFrameSize.width / 2.0
+        let rawY = centerY - targetFrameSize.height / 2.0
+        let maxX = max(visibleFrame.minX, visibleFrame.maxX - targetFrameSize.width)
+        let maxY = max(visibleFrame.minY, visibleFrame.maxY - targetFrameSize.height)
+        let clampedX = min(max(visibleFrame.minX, rawX), maxX)
+        let clampedY = min(max(visibleFrame.minY, rawY), maxY)
+        return CGRect(
+            x: clampedX.rounded(),
+            y: clampedY.rounded(),
+            width: targetFrameSize.width.rounded(),
+            height: targetFrameSize.height.rounded()
+        )
+    }
+
+    private func applyInitialWindowGeometry(within screenVisible: CGRect) {
+        let metrics = Self.preferredWindowMetrics(
+            logicalImageSize: logicalSize,
+            toolbarSize: currentToolbarSize,
+            screenVisibleFrame: screenVisible,
+            titleBarHeight: currentTitleBarHeight()
+        )
+        currentBottomDockHeight = metrics.bottomDockHeight
+        self.contentMinSize = metrics.minContentSize
+        let targetFrame = centeredWindowFrame(
+            forContentSize: metrics.initialContentSize,
+            within: screenVisible,
+            preservingCurrentCenter: false
+        )
+        setFrame(targetFrame, display: false)
+    }
+
+    private func updateWindowMinimumSize(for toolbarSize: CGSize, allowGrowingCurrentFrame: Bool) {
+        let visibleFrame = screen?.visibleFrame ?? Self.activeMouseScreenVisibleFrame()
+        let metrics = Self.preferredWindowMetrics(
+            logicalImageSize: logicalSize,
+            toolbarSize: toolbarSize,
+            screenVisibleFrame: visibleFrame,
+            titleBarHeight: currentTitleBarHeight()
+        )
+        currentBottomDockHeight = metrics.bottomDockHeight
+        self.contentMinSize = metrics.minContentSize
+
+        guard allowGrowingCurrentFrame, let rootBounds = contentView?.bounds else { return }
+        if rootBounds.width + 0.5 < metrics.minContentSize.width
+            || rootBounds.height + 0.5 < metrics.minContentSize.height {
+            let expandedContent = CGSize(
+                width: max(rootBounds.width, metrics.minContentSize.width),
+                height: max(rootBounds.height, metrics.minContentSize.height)
+            )
+            let expandedFrame = centeredWindowFrame(
+                forContentSize: expandedContent,
+                within: visibleFrame,
+                preservingCurrentCenter: true
+            )
+            setFrame(expandedFrame, display: true)
+        }
+    }
+
     private func setupContentHierarchy() {
-        let rootView = NSView(frame: contentLayoutRect)
+        let rootView = LongImageEditorRootView(frame: contentLayoutRect)
         rootView.autoresizingMask = [.width, .height]
+        rootView.onLayout = { [weak self] in
+            self?.layoutEditorSubviews()
+        }
 
         scrollView.frame = CGRect(
             x: 0,
-            y: 64,
+            y: currentBottomDockHeight,
             width: rootView.bounds.width,
-            height: max(100, rootView.bounds.height - 64)
+            height: max(100, rootView.bounds.height - currentBottomDockHeight)
         )
-        scrollView.autoresizingMask = [.width, .height]
+        scrollView.autoresizingMask = []
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.allowsMagnification = true
@@ -173,25 +354,76 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         scrollView.contentView = centeredClipView
         scrollView.documentView = documentContainerView
 
+        rootView.addSubview(scrollView)
+        self.editorRootView = rootView
+        self.contentView = rootView
+    }
+
+    private func applyInitialViewportLayout() {
+        guard let centeredClipView = scrollView.contentView as? CenteredEditorClipView else { return }
+        scrollView.layoutSubtreeIfNeeded()
         switch sourceKind {
         case .longScreenshot:
-            // Scroll to top of the long image initially at 100% scale
-            let topPoint = NSPoint(x: 0, y: max(0, logicalSize.height - scrollView.bounds.height))
-            centeredClipView.scroll(to: topPoint)
+            // Scroll to top of the long image initially at 100% scale, keeping narrow images centered horizontally
+            let proposed = NSRect(
+                x: 0,
+                y: max(0, logicalSize.height - scrollView.bounds.height),
+                width: centeredClipView.bounds.width,
+                height: centeredClipView.bounds.height
+            )
+            centeredClipView.scroll(to: centeredClipView.constrainBoundsRect(proposed).origin)
             scrollView.reflectScrolledClipView(centeredClipView)
         case .clipboardImage, .pinnedImage:
             // Fit oversized clipboard/pinned images cleanly inside the initial viewport without upscaling
-            let availW = max(1, scrollView.bounds.width - 28)
-            let availH = max(1, scrollView.bounds.height - 28)
+            let availW = max(1, scrollView.bounds.width - 40)
+            let availH = max(1, scrollView.bounds.height - 40)
             let fitScale = min(1.0, min(availW / max(1, logicalSize.width), availH / max(1, logicalSize.height)))
             let clampedFit = max(scrollView.minMagnification, fitScale)
             scrollView.magnification = clampedFit
             centeredClipView.scroll(to: centeredClipView.constrainBoundsRect(centeredClipView.bounds).origin)
             scrollView.reflectScrolledClipView(centeredClipView)
         }
+    }
 
-        rootView.addSubview(scrollView)
-        self.contentView = rootView
+    private func layoutEditorSubviews() {
+        guard let rootView = contentView else { return }
+        let bounds = rootView.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+
+        let dockHeight = max(currentBottomDockHeight, ceil(currentToolbarSize.height) + 24.0)
+        let targetScrollFrame = CGRect(
+            x: 0,
+            y: dockHeight,
+            width: bounds.width,
+            height: max(0, bounds.height - dockHeight)
+        )
+        if !scrollView.frame.equalTo(targetScrollFrame) {
+            scrollView.frame = targetScrollFrame
+        }
+
+        if let host = toolbarHostView {
+            let measuredSize = currentToolbarSize.width > 0 && currentToolbarSize.height > 0
+                ? currentToolbarSize
+                : measuredSizeForToolbar(host)
+            let targetToolbarFrame = Self.toolbarFrame(
+                for: measuredSize,
+                in: bounds,
+                bottomDockHeight: dockHeight
+            )
+            if !host.frame.equalTo(targetToolbarFrame) {
+                host.frame = targetToolbarFrame
+            }
+        }
+    }
+
+    private func measuredSizeForToolbar(_ host: NSHostingView<FloatingToolbarView>) -> CGSize {
+        host.invalidateIntrinsicContentSize()
+        host.layoutSubtreeIfNeeded()
+        var size = host.fittingSize
+        if size.width <= 0 || size.height <= 0 {
+            size = host.intrinsicContentSize
+        }
+        return CGSize(width: max(0, size.width), height: max(0, size.height))
     }
 
     private func wireCallbacks() {
@@ -320,6 +552,8 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         annotationCanvas.highlightMode = registry.highlightMode
         annotationCanvas.mosaicPixelScale = registry.mosaicPixelScale
         annotationCanvas.mosaicStyle = registry.mosaicStyle
+        annotationCanvas.needsDisplay = true
+        documentContainerView.needsDisplay = true
         refreshToolbar()
     }
 
@@ -349,6 +583,13 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
 
     public func windowDidMiniaturize(_ notification: Notification) {
         hotkeyManager.setSuspended(false, reason: .editorWindowActive)
+    }
+
+    public func windowDidResize(_ notification: Notification) {
+        FloatingHoverTooltipManager.shared.hide()
+        HoverSaveFormatMenuManager.shared.dismissImmediately()
+        tooltipHostView?.isHidden = true
+        layoutEditorSubviews()
     }
 
     private func triggerActionPlugin(_ plugin: PluggableFeature) {
@@ -622,21 +863,18 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             host = existing
         } else {
             host = NSHostingView(rootView: toolbarView)
+            host.sizingOptions = [.intrinsicContentSize]
             host.wantsLayer = true
             host.layer?.backgroundColor = NSColor.clear.cgColor
-            host.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+            host.autoresizingMask = []
             rootView.addSubview(host)
             toolbarHostView = host
         }
 
-        host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        host.frame = CGRect(
-            x: max(12, (rootView.bounds.width - size.width) / 2).rounded(),
-            y: 12,
-            width: size.width,
-            height: size.height
-        )
+        let size = measuredSizeForToolbar(host)
+        currentToolbarSize = size
+        updateWindowMinimumSize(for: size, allowGrowingCurrentFrame: hasCompletedInitialLayout)
+        layoutEditorSubviews()
     }
 
     private func updateHoverTooltip(_ tooltip: HoveredToolbarTooltip?) {
@@ -737,6 +975,8 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         tooltipHostView = nil
         toolbarHostView?.removeFromSuperview()
         toolbarHostView = nil
+        editorRootView?.onLayout = nil
+        editorRootView = nil
         let finish = onFinished
         onFinished = nil
         orderOut(nil)
@@ -748,6 +988,18 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if stitchedImage != nil {
             closeAndRelease()
         }
+    }
+}
+
+/// Root container view that keeps the scrollable image canvas and bottom floating toolbar
+/// deterministically laid out and horizontally centered across every resize and toolbar update.
+@MainActor
+private final class LongImageEditorRootView: NSView {
+    var onLayout: (() -> Void)?
+
+    override func layout() {
+        super.layout()
+        onLayout?()
     }
 }
 

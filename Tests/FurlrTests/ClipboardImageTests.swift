@@ -371,4 +371,121 @@ struct ClipboardImageTests {
         #expect(store.items[0].scaleFactor == 2.0)
         #expect(store.items[0].logicalSize == CGSize(width: 110, height: 55))
     }
+
+    @Test("LongImageEditorWindow geometry metrics guarantee full toolbar visibility and exact horizontal centering")
+    func editorWindowGeometryMetricsAndToolbarCentering() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 820)
+        let fullToolbar = CGSize(width: 661, height: 38)
+
+        // Small clipboard image with full toolbar still opens roomy enough with ample margins
+        let smallMetrics = LongImageEditorWindow.preferredWindowMetrics(
+            logicalImageSize: CGSize(width: 180, height: 120),
+            toolbarSize: fullToolbar,
+            screenVisibleFrame: screen,
+            titleBarHeight: 32
+        )
+        #expect(smallMetrics.minContentSize.width >= fullToolbar.width + 48)
+        #expect(smallMetrics.initialContentSize.width >= fullToolbar.width + 80)
+        #expect(smallMetrics.initialContentSize.width >= 760)
+        #expect(smallMetrics.initialContentSize.height >= 540)
+        #expect(smallMetrics.bottomDockHeight >= 64)
+
+        let centeredFrame = LongImageEditorWindow.toolbarFrame(
+            for: fullToolbar,
+            in: CGRect(origin: .zero, size: smallMetrics.initialContentSize),
+            bottomDockHeight: smallMetrics.bottomDockHeight
+        )
+        #expect(centeredFrame.minX >= 24)
+        #expect(centeredFrame.maxX <= smallMetrics.initialContentSize.width - 24)
+        #expect(abs(centeredFrame.midX - smallMetrics.initialContentSize.width / 2.0) <= 1.0)
+        #expect(centeredFrame.minY >= 12)
+        #expect(centeredFrame.maxY <= smallMetrics.bottomDockHeight)
+
+        // Oversized image clamps cleanly within visible screen bounds while respecting minContentSize
+        let hugeMetrics = LongImageEditorWindow.preferredWindowMetrics(
+            logicalImageSize: CGSize(width: 2400, height: 1800),
+            toolbarSize: fullToolbar,
+            screenVisibleFrame: screen,
+            titleBarHeight: 32
+        )
+        #expect(hugeMetrics.initialContentSize.width <= screen.width - 24)
+        #expect(hugeMetrics.initialContentSize.height <= screen.height - 32 - 24)
+        #expect(hugeMetrics.initialContentSize.width >= hugeMetrics.minContentSize.width)
+        #expect(hugeMetrics.initialContentSize.height >= hugeMetrics.minContentSize.height)
+    }
+
+    @Test("Clipboard annotation window fits full toolbar without clipping and stays horizontally centered across resizes and feature toggles")
+    func clipboardEditorWindowFullToolbarSizingResizeAndSync() throws {
+        _ = NSApplication.shared
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let registry = FeatureRegistry(defaults: defaults)
+        registry.enableAllFeatures()
+        let hotkeyManager = HotkeyManager(spec: registry.hotkeySpec)
+
+        let smallImage = try makeSolidImage(width: 200, height: 140)
+        let editor = LongImageEditorWindow(
+            stitchedImage: smallImage,
+            scaleFactor: 2.0,
+            registry: registry,
+            hotkeyManager: hotkeyManager,
+            sourceKind: .clipboardImage(filename: "snippet.png"),
+            onFinished: {}
+        )
+        defer {
+            editor.closeAndRelease()
+            FeedbackToastHUD.shared.dismissImmediately()
+        }
+
+        let contentBounds = try #require(editor.contentView?.bounds)
+        let initialToolbar = try #require(editor.toolbarFrameInContentView)
+        let scrollFrame = editor.scrollViewFrameInContentView
+
+        // Full toolbar (all plugins enabled) must never be clipped and must be centered horizontally
+        #expect(initialToolbar.width > 550)
+        #expect(contentBounds.width >= initialToolbar.width + 48)
+        #expect(editor.contentMinSize.width >= initialToolbar.width + 48)
+        #expect(initialToolbar.minX >= 24)
+        #expect(initialToolbar.maxX <= contentBounds.width - 24)
+        #expect(abs(initialToolbar.midX - contentBounds.midX) <= 1.0)
+        #expect(initialToolbar.minY >= 12)
+        #expect(initialToolbar.maxY <= scrollFrame.minY)
+
+        // Resize window wider: toolbar must re-center strictly in the new bounds
+        editor.setContentSize(NSSize(width: max(contentBounds.width + 240, 1020), height: 680))
+        editor.layoutIfNeeded()
+        let widenedBounds = try #require(editor.contentView?.bounds)
+        let widenedToolbar = try #require(editor.toolbarFrameInContentView)
+        #expect(abs(widenedToolbar.midX - widenedBounds.midX) <= 1.0)
+        #expect(widenedToolbar.minX > initialToolbar.minX)
+
+        // Resize down to contentMinSize: toolbar remains completely visible and centered
+        editor.setContentSize(editor.contentMinSize)
+        editor.layoutIfNeeded()
+        let minBounds = try #require(editor.contentView?.bounds)
+        let minToolbar = try #require(editor.toolbarFrameInContentView)
+        #expect(minToolbar.minX >= 20)
+        #expect(minToolbar.maxX <= minBounds.width - 20)
+        #expect(abs(minToolbar.midX - minBounds.midX) <= 1.0)
+
+        // Start in pure selection mode, shrink window to smaller min width, then enable all plugins mid-session:
+        // syncWithRegistry() must auto-expand the window so the widened toolbar is neither truncated nor off-center.
+        registry.applyPureSelectionPreset()
+        editor.syncWithRegistry()
+        let pureToolbar = try #require(editor.toolbarFrameInContentView)
+        #expect(pureToolbar.width < initialToolbar.width)
+        editor.setContentSize(editor.contentMinSize)
+        editor.layoutIfNeeded()
+
+        registry.enableAllFeatures()
+        editor.syncWithRegistry()
+        editor.layoutIfNeeded()
+        let expandedBounds = try #require(editor.contentView?.bounds)
+        let expandedToolbar = try #require(editor.toolbarFrameInContentView)
+        #expect(expandedBounds.width >= expandedToolbar.width + 48)
+        #expect(expandedToolbar.minX >= 20)
+        #expect(expandedToolbar.maxX <= expandedBounds.width - 20)
+        #expect(abs(expandedToolbar.midX - expandedBounds.midX) <= 1.0)
+    }
 }
