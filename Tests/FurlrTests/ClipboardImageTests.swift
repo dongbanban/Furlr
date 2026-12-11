@@ -151,6 +151,82 @@ struct ClipboardImageTests {
         #expect(ClipboardImageReader.readImage(from: pasteboard) == nil)
     }
 
+    @Test("WeChat/IM sandboxed container file URL + TIFF decodes in-memory TIFF without failing on container path")
+    func weChatSandboxedContainerURLPlusTIFF() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        let img = try makeSolidImage(width: 320, height: 200, red: 0.1, green: 0.75, blue: 0.35)
+        let tiff = try #require(NSImage(cgImage: img, size: CGSize(width: 160, height: 100)).tiffRepresentation)
+
+        // Simulate macOS WeChat copying an image: sandboxed Container `.pic` / `.jpg` URL + full-res `.tiff`
+        let weChatCacheURL = URL(
+            fileURLWithPath: "/Users/test/Library/Containers/com.tencent.xinWeChat/Data/Library/Application Support/com.tencent.xinWeChat/Message/MessageTemp/abc/Image/12345.pic"
+        )
+        #expect(ClipboardImageReader.isSandboxedAppContainerURL(weChatCacheURL))
+        #expect(!ClipboardImageReader.isDefinitelyNonImageFileURL(weChatCacheURL))
+
+        pasteboard.clearContents()
+        let item = NSPasteboardItem()
+        item.setString(weChatCacheURL.absoluteString, forType: .fileURL)
+        item.setData(tiff, forType: .tiff)
+        #expect(pasteboard.writeObjects([item]))
+
+        #expect(ClipboardImageReader.hasImage(in: pasteboard))
+        let decoded = try #require(ClipboardImageReader.readImage(from: pasteboard))
+        #expect(decoded.pixelWidth == 320)
+        #expect(decoded.pixelHeight == 200)
+        #expect(decoded.scaleFactor == 2.0)
+    }
+
+    @Test("Extensionless and .pic_hd IM cache files decode via magic-byte sniffing, plus HTML data-URI and RTFD")
+    func imCacheSniffingHTMLAndRTFD() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("furlr-im-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let img = try makeSolidImage(width: 140, height: 80, red: 0.4, green: 0.2, blue: 0.85)
+        let pngData = try #require(ClipboardWriter.pngData(for: img, pointSize: CGSize(width: 70, height: 40)))
+
+        // 1. `.pic_hd` file with real PNG magic bytes
+        let picURL = tempDir.appendingPathComponent("wechat_9876.pic_hd")
+        try pngData.write(to: picURL)
+        #expect(!ClipboardImageReader.isDefinitelyNonImageFileURL(picURL))
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        pasteboard.clearContents()
+        #expect(pasteboard.writeObjects([picURL as NSURL]))
+        #expect(ClipboardImageReader.hasImage(in: pasteboard))
+        let fromPic = try #require(ClipboardImageReader.readImage(from: pasteboard))
+        #expect(fromPic.pixelWidth == 140)
+        #expect(fromPic.pixelHeight == 80)
+
+        // 2. HTML <img src="data:image/png;base64,..."> payload
+        let html = #"<meta charset="utf-8"><img src="data:image/png;base64,\#(pngData.base64EncodedString())">"#
+        pasteboard.clearContents()
+        pasteboard.setString(html, forType: .html)
+        #expect(ClipboardImageReader.hasImage(in: pasteboard))
+        let fromHTML = try #require(ClipboardImageReader.readImage(from: pasteboard))
+        #expect(fromHTML.pixelWidth == 140)
+        #expect(fromHTML.pixelHeight == 80)
+
+        // 3. RTFD embedded image attachment
+        let wrapper = FileWrapper(regularFileWithContents: pngData)
+        wrapper.preferredFilename = "chat.png"
+        let attachment = NSTextAttachment(fileWrapper: wrapper)
+        let rich = NSAttributedString(attachment: attachment)
+        let rtfdData = try #require(rich.rtfd(from: NSRange(location: 0, length: rich.length), documentAttributes: [:]))
+        pasteboard.clearContents()
+        pasteboard.setData(rtfdData, forType: .rtfd)
+        #expect(ClipboardImageReader.hasImage(in: pasteboard))
+        let fromRTFD = try #require(ClipboardImageReader.readImage(from: pasteboard))
+        #expect(fromRTFD.pixelWidth == 140)
+        #expect(fromRTFD.pixelHeight == 80)
+    }
+
     @Test("CaptureSessionCoordinator opens clipboard image for annotation and pin, and Pin triggers editor callback")
     func coordinatorClipboardAnnotationAndPinFlow() throws {
         _ = NSApplication.shared
