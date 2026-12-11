@@ -388,11 +388,12 @@ private struct ToastPillView: View {
     private var toneGradientColors: [Color] {
         switch tone {
         case .success:
-            return isDark
-                ? [Color(red: 0.19, green: 0.80, blue: 0.62), Color(red: 0.09, green: 0.60, blue: 0.46)]
-                : [Color(red: 0.12, green: 0.66, blue: 0.50), Color(red: 0.07, green: 0.50, blue: 0.39)]
-        case .info:
             return [themeTokens.accentSecondary, themeTokens.accentFill]
+        case .info:
+            return [
+                themeTokens.accent.opacity(isDark ? 0.26 : 0.16),
+                themeTokens.accentFill.opacity(isDark ? 0.18 : 0.10)
+            ]
         case .warning:
             return isDark
                 ? [Color(red: 0.96, green: 0.69, blue: 0.25), Color(red: 0.80, green: 0.50, blue: 0.10)]
@@ -406,11 +407,7 @@ private struct ToastPillView: View {
 
     private var toneAccent: Color {
         switch tone {
-        case .success:
-            return isDark
-                ? Color(red: 0.28, green: 0.86, blue: 0.68)
-                : Color(red: 0.09, green: 0.58, blue: 0.44)
-        case .info:
+        case .success, .info:
             return themeTokens.accent
         case .warning:
             return isDark
@@ -421,6 +418,16 @@ private struct ToastPillView: View {
                 ? Color(red: 0.96, green: 0.44, blue: 0.53)
                 : Color(red: 0.78, green: 0.18, blue: 0.29)
         }
+    }
+
+    private var medallionGlyphColor: Color {
+        tone == .info ? themeTokens.accent : Color.white
+    }
+
+    private var medallionStrokeColor: Color {
+        tone == .info
+            ? themeTokens.accent.opacity(isDark ? 0.55 : 0.38)
+            : Color.white.opacity(isDark ? 0.30 : 0.45)
     }
 
     private var surfaceVeil: LinearGradient {
@@ -491,14 +498,19 @@ private struct ToastPillView: View {
                     .frame(width: 28, height: 28)
                     .overlay(
                         Circle()
-                            .strokeBorder(Color.white.opacity(isDark ? 0.30 : 0.45), lineWidth: 0.75)
+                            .strokeBorder(medallionStrokeColor, lineWidth: 0.75)
                     )
-                    .shadow(color: toneAccent.opacity(isDark ? 0.46 : 0.32), radius: 6, x: 0, y: 2)
+                    .shadow(
+                        color: toneAccent.opacity(tone == .info ? (isDark ? 0.22 : 0.12) : (isDark ? 0.46 : 0.32)),
+                        radius: 6,
+                        x: 0,
+                        y: 2
+                    )
 
                 Image(systemName: medallionSymbol)
                     .font(.system(size: medallionSymbolSize, weight: .bold))
-                    .foregroundStyle(Color.white)
-                    .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
+                    .foregroundStyle(medallionGlyphColor)
+                    .shadow(color: tone == .info ? .clear : Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
             }
             .frame(width: 28, height: 28)
 
