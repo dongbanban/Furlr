@@ -8,14 +8,24 @@ import SwiftUI
 @Observable
 public final class HotkeyRecorderSession {
     public private(set) var isRecording: Bool = false
+    public private(set) var activeTargetID: String?
     private var monitor: Any?
     private weak var hotkeyManager: HotkeyManager?
 
     public init() {}
 
-    public func start(hotkeyManager: HotkeyManager, onCaptured: @escaping @MainActor (HotkeySpec) -> Void) {
+    public func isRecording(targetID: String) -> Bool {
+        isRecording && activeTargetID == targetID
+    }
+
+    public func start(
+        targetID: String = "capture",
+        hotkeyManager: HotkeyManager,
+        onCaptured: @escaping @MainActor (HotkeySpec) -> Void
+    ) {
         stop()
         self.hotkeyManager = hotkeyManager
+        self.activeTargetID = targetID
         self.isRecording = true
         hotkeyManager.setSuspended(true, reason: .recordingShortcut)
 
@@ -39,6 +49,7 @@ public final class HotkeyRecorderSession {
 
     public func stop() {
         isRecording = false
+        activeTargetID = nil
         if let monitor {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
@@ -91,7 +102,7 @@ public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
     public func windowDidBecomeKey(_ notification: Notification) {
         // Only suspend global hotkey inside Settings when user explicitly configured `⌘A` (Select All conflict);
         // default `⌃Z` and other shortcuts remain immediately triggerable even with Settings open.
-        if hotkeyManager.currentSpec == .selectAllConflictSpec {
+        if hotkeyManager.hasSelectAllConflictSpec {
             hotkeyManager.setSuspended(true, reason: .settingsWindowActive)
         }
     }
@@ -394,6 +405,78 @@ private struct GeneralHotkeySettingsTab: View {
                     )
                 }
 
+                Section("剪贴板图片快捷入口") {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("标注剪贴板图片")
+                            Text("直接将剪贴板中的图片或 Finder 复制的图片文件送入独立标注窗口")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        OptionalHotkeyRecorderControl(
+                            targetID: "annotateClipboard",
+                            spec: $registry.annotateClipboardHotkeySpec,
+                            conflictingSpecs: [registry.hotkeySpec, registry.pinClipboardHotkeySpec].compactMap { $0 },
+                            hotkeyManager: hotkeyManager,
+                            session: recorderSession
+                        )
+                        Button("清除") {
+                            recorderSession.stop()
+                            registry.annotateClipboardHotkeySpec = nil
+                        }
+                        .disabled(registry.annotateClipboardHotkeySpec == nil)
+                    }
+
+                    if let spec = registry.annotateClipboardHotkeySpec,
+                       !hotkeyManager.isUserPaused,
+                       !hotkeyManager.isAnnotateClipboardRegistered,
+                       hotkeyManager.suspendReasons.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastAnnotateClipboardRegistrationStatus)），可能与其他应用冲突")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("悬浮贴图剪贴板图片")
+                            Text("直接将剪贴板中的图片置顶悬浮于桌面，支持透明度对比与 ⌘E 进入标注")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        OptionalHotkeyRecorderControl(
+                            targetID: "pinClipboard",
+                            spec: $registry.pinClipboardHotkeySpec,
+                            conflictingSpecs: [registry.hotkeySpec, registry.annotateClipboardHotkeySpec].compactMap { $0 },
+                            hotkeyManager: hotkeyManager,
+                            session: recorderSession
+                        )
+                        Button("清除") {
+                            recorderSession.stop()
+                            registry.pinClipboardHotkeySpec = nil
+                        }
+                        .disabled(registry.pinClipboardHotkeySpec == nil)
+                    }
+
+                    if let spec = registry.pinClipboardHotkeySpec,
+                       !hotkeyManager.isUserPaused,
+                       !hotkeyManager.isPinClipboardRegistered,
+                       hotkeyManager.suspendReasons.isEmpty {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastPinClipboardRegistrationStatus)），可能与其他应用冲突")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 Section("工作台行为") {
                     Toggle(
                         "截屏时自动临时隐藏工作台窗口",
@@ -485,31 +568,87 @@ private struct HotkeyRecorderControl: View {
     let hotkeyManager: HotkeyManager
     let session: HotkeyRecorderSession
 
+    private static let targetID = "capture"
+
     var body: some View {
+        let recordingThis = session.isRecording(targetID: Self.targetID)
         Button {
-            if session.isRecording {
+            if recordingThis {
                 session.stop()
             } else {
-                session.start(hotkeyManager: hotkeyManager) { captured in
+                session.start(targetID: Self.targetID, hotkeyManager: hotkeyManager) { captured in
                     spec = captured
-                    if captured != .selectAllConflictSpec {
+                    if !hotkeyManager.hasSelectAllConflictSpec {
                         hotkeyManager.setSuspended(false, reason: .settingsWindowActive)
                     }
                 }
             }
         } label: {
-            Text(session.isRecording ? "请按下组合键…" : spec.displayString)
+            Text(recordingThis ? "请按下组合键…" : spec.displayString)
                 .font(.system(size: 13, weight: .medium, design: .monospaced))
                 .frame(minWidth: 92)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(session.isRecording ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                        .fill(recordingThis ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(session.isRecording ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 0.75)
+                        .strokeBorder(recordingThis ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 0.75)
+                )
+        }
+        .buttonStyle(.plain)
+        .onDisappear {
+            session.stop()
+        }
+    }
+}
+
+/// Optional click-to-record shortcut control for secondary actions (such as clipboard annotate/pin).
+private struct OptionalHotkeyRecorderControl: View {
+    let targetID: String
+    @Binding var spec: HotkeySpec?
+    let conflictingSpecs: [HotkeySpec]
+    let hotkeyManager: HotkeyManager
+    let session: HotkeyRecorderSession
+
+    var body: some View {
+        let recordingThis = session.isRecording(targetID: targetID)
+        Button {
+            if recordingThis {
+                session.stop()
+            } else {
+                session.start(targetID: targetID, hotkeyManager: hotkeyManager) { captured in
+                    if conflictingSpecs.contains(captured) {
+                        NSSound.beep()
+                        FeedbackToastHUD.shared.show(
+                            message: "快捷键 \(captured.displayString) 与已有热键冲突",
+                            symbol: "exclamationmark.triangle",
+                            duration: 1.8
+                        )
+                        return
+                    }
+                    spec = captured
+                    if !hotkeyManager.hasSelectAllConflictSpec {
+                        hotkeyManager.setSuspended(false, reason: .settingsWindowActive)
+                    }
+                }
+            }
+        } label: {
+            Text(recordingThis ? "请按下组合键…" : (spec?.displayString ?? "未设置"))
+                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                .foregroundStyle((spec == nil && !recordingThis) ? Color.secondary : Color.primary)
+                .frame(minWidth: 92)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(recordingThis ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(recordingThis ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)

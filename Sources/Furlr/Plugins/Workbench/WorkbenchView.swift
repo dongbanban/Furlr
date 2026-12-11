@@ -425,7 +425,7 @@ private struct WorkbenchNormalGalleryView: View {
             emptyStateView(
                 symbol: "photo.on.rectangle.angled",
                 title: "工作台暂无截图",
-                subtitle: "区域框选确定复制后会自动保存到这里，也支持直接从访达拖入本地图片"
+                subtitle: "区域框选确定复制后会自动保存到这里，也支持 ⌘V 粘贴剪贴板图片或从访达拖入本地图片"
             )
         } else {
             VStack(spacing: 0) {
@@ -755,6 +755,11 @@ private struct WorkbenchNormalGalleryView: View {
                     } label: {
                         Label("复制到剪贴板", systemImage: "doc.on.doc")
                     }
+                    Button {
+                        pinItem(item)
+                    } label: {
+                        Label("悬浮贴图", systemImage: "pin")
+                    }
                     Menu {
                         ForEach(ImageExportFormat.allCases) { format in
                             Button("另存为 \(format.displayTitle)…") {
@@ -827,6 +832,14 @@ private struct WorkbenchNormalGalleryView: View {
         if ClipboardWriter.writeImage(item.image, pointSize: item.logicalSize) {
             FeedbackToastHUD.shared.show(message: "已复制到剪贴板", onScreen: targetScreenFrame())
         }
+    }
+
+    private func pinItem(_ item: WorkbenchItem) {
+        PinOverlayManager.shared.pin(
+            image: item.image,
+            logicalImageSize: item.logicalSize,
+            withinScreenVisibleFrame: targetScreenFrame()
+        )
     }
 
     private func saveItemToFile(_ item: WorkbenchItem, format: ImageExportFormat = .png) {

@@ -14,6 +14,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var statusItem: NSStatusItem?
     private let statusMenu = NSMenu()
     private var captureMenuItem: NSMenuItem?
+    private var annotateClipboardMenuItem: NSMenuItem?
+    private var pinClipboardMenuItem: NSMenuItem?
     private var workbenchMenuItem: NSMenuItem?
     private var unlockPinClickThroughMenuItem: NSMenuItem?
     private var closeAllPinsMenuItem: NSMenuItem?
@@ -25,7 +27,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     public override init() {
         let registry = FeatureRegistry.shared
-        let hotkeyManager = HotkeyManager(spec: registry.hotkeySpec)
+        let hotkeyManager = HotkeyManager(
+            spec: registry.hotkeySpec,
+            annotateClipboardSpec: registry.annotateClipboardHotkeySpec,
+            pinClipboardSpec: registry.pinClipboardHotkeySpec
+        )
         self.registry = registry
         self.hotkeyManager = hotkeyManager
         self.coordinator = CaptureSessionCoordinator(registry: registry, hotkeyManager: hotkeyManager)
@@ -70,6 +76,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
         coordinator.tearDownAllTransientWindows()
         workbenchController.tearDownAndClear()
+        PinOverlayManager.shared.onOpenInEditor = nil
         PinOverlayManager.shared.closeAll()
         OCRTextPreviewWindowController.shared.close()
         FeedbackToastHUD.shared.dismissImmediately()
@@ -118,6 +125,30 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         captureItem.target = self
         statusMenu.addItem(captureItem)
         self.captureMenuItem = captureItem
+
+        let annotateClipItem = NSMenuItem(
+            title: "标注剪贴板图片",
+            action: #selector(handleAnnotateClipboardImage),
+            keyEquivalent: ""
+        )
+        annotateClipItem.target = self
+        let annotateClipImg = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "标注剪贴板图片")
+        annotateClipImg?.isTemplate = true
+        annotateClipItem.image = annotateClipImg
+        statusMenu.addItem(annotateClipItem)
+        self.annotateClipboardMenuItem = annotateClipItem
+
+        let pinClipItem = NSMenuItem(
+            title: "悬浮贴图剪贴板图片",
+            action: #selector(handlePinClipboardImage),
+            keyEquivalent: ""
+        )
+        pinClipItem.target = self
+        let pinClipImg = NSImage(systemSymbolName: "pin", accessibilityDescription: "悬浮贴图剪贴板图片")
+        pinClipImg?.isTemplate = true
+        pinClipItem.image = pinClipImg
+        statusMenu.addItem(pinClipItem)
+        self.pinClipboardMenuItem = pinClipItem
 
         let workbenchItem = NSMenuItem(title: "打开工作台", action: #selector(handleOpenWorkbench), keyEquivalent: "w")
         workbenchItem.keyEquivalentModifierMask = [.command, .shift]
@@ -189,6 +220,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         } else {
             captureMenuItem?.title = "区域截屏（\(shortcut)）"
         }
+
+        if let annotateSpec = registry.annotateClipboardHotkeySpec {
+            annotateClipboardMenuItem?.title = "标注剪贴板图片（\(annotateSpec.displayString)）"
+        } else {
+            annotateClipboardMenuItem?.title = "标注剪贴板图片"
+        }
+
+        if let pinSpec = registry.pinClipboardHotkeySpec {
+            pinClipboardMenuItem?.title = "悬浮贴图剪贴板图片（\(pinSpec.displayString)）"
+        } else {
+            pinClipboardMenuItem?.title = "悬浮贴图剪贴板图片"
+        }
+
         pauseHotkeyMenuItem?.title = hotkeyManager.isUserPaused ? "恢复全局热键（\(shortcut)）" : "临时挂起全局热键（\(shortcut)）"
         pauseHotkeyMenuItem?.state = hotkeyManager.isUserPaused ? .on : .off
 
@@ -231,6 +275,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         } else {
             PinOverlayManager.shared.onSendToWorkbench = nil
         }
+        PinOverlayManager.shared.onOpenInEditor = { [weak self] image, logicalSize, scaleFactor in
+            self?.coordinator.openImageForAnnotation(
+                image,
+                logicalSize: logicalSize,
+                scaleFactor: scaleFactor,
+                sourceKind: .pinnedImage
+            )
+        }
         PinOverlayManager.shared.onPinsChanged = { [weak self] in
             self?.refreshMenuLabels()
         }
@@ -264,13 +316,35 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             self?.hotkeyManager.updateSpec(newSpec)
             self?.refreshMenuLabels()
         }
+        registry.onAnnotateClipboardHotkeyChanged = { [weak self] newSpec in
+            self?.hotkeyManager.updateAnnotateClipboardSpec(newSpec)
+            self?.refreshMenuLabels()
+        }
+        registry.onPinClipboardHotkeyChanged = { [weak self] newSpec in
+            self?.hotkeyManager.updatePinClipboardSpec(newSpec)
+            self?.refreshMenuLabels()
+        }
         hotkeyManager.onTrigger = { [weak self] in
             self?.coordinator.beginCaptureSession()
+        }
+        hotkeyManager.onTriggerAnnotateClipboard = { [weak self] in
+            self?.coordinator.openClipboardImageForAnnotation()
+        }
+        hotkeyManager.onTriggerPinClipboard = { [weak self] in
+            self?.coordinator.pinClipboardImage()
         }
     }
 
     @objc private func handleStartCapture() {
         coordinator.beginCaptureSession()
+    }
+
+    @objc private func handleAnnotateClipboardImage() {
+        coordinator.openClipboardImageForAnnotation()
+    }
+
+    @objc private func handlePinClipboardImage() {
+        coordinator.pinClipboardImage()
     }
 
     @objc private func handleOpenWorkbench() {

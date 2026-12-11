@@ -14,6 +14,8 @@ public final class FeatureRegistry {
     private enum StorageKey {
         static let enabledFeatures = "furlr.enabledFeatures.v1"
         static let hotkeySpec = "furlr.hotkeySpec.v1"
+        static let annotateClipboardHotkeySpec = "furlr.annotateClipboardHotkeySpec.v1"
+        static let pinClipboardHotkeySpec = "furlr.pinClipboardHotkeySpec.v1"
         static let defaultColor = "furlr.defaultColor.v1"
         static let defaultStrokeWidth = "furlr.defaultStrokeWidth.v1"
         static let defaultFontSize = "furlr.defaultFontSize.v1"
@@ -34,6 +36,12 @@ public final class FeatureRegistry {
     /// Invoked whenever `hotkeySpec` changes so `HotkeyManager` re-registers immediately.
     public var onHotkeyChanged: ((HotkeySpec) -> Void)?
 
+    /// Invoked whenever optional clipboard annotation hotkey changes.
+    public var onAnnotateClipboardHotkeyChanged: ((HotkeySpec?) -> Void)?
+
+    /// Invoked whenever optional clipboard pin hotkey changes.
+    public var onPinClipboardHotkeyChanged: ((HotkeySpec?) -> Void)?
+
     public var enabledFeatures: Set<PluggableFeature> {
         didSet {
             guard enabledFeatures != oldValue else { return }
@@ -47,6 +55,22 @@ public final class FeatureRegistry {
             guard hotkeySpec != oldValue else { return }
             persistCodable(hotkeySpec, forKey: StorageKey.hotkeySpec)
             onHotkeyChanged?(hotkeySpec)
+        }
+    }
+
+    public var annotateClipboardHotkeySpec: HotkeySpec? {
+        didSet {
+            guard annotateClipboardHotkeySpec != oldValue else { return }
+            persistOptionalCodable(annotateClipboardHotkeySpec, forKey: StorageKey.annotateClipboardHotkeySpec)
+            onAnnotateClipboardHotkeyChanged?(annotateClipboardHotkeySpec)
+        }
+    }
+
+    public var pinClipboardHotkeySpec: HotkeySpec? {
+        didSet {
+            guard pinClipboardHotkeySpec != oldValue else { return }
+            persistOptionalCodable(pinClipboardHotkeySpec, forKey: StorageKey.pinClipboardHotkeySpec)
+            onPinClipboardHotkeyChanged?(pinClipboardHotkeySpec)
         }
     }
 
@@ -136,6 +160,22 @@ public final class FeatureRegistry {
             self.hotkeySpec = decoded
         } else {
             self.hotkeySpec = .defaultCapture
+        }
+
+        if let data = defaults.data(forKey: StorageKey.annotateClipboardHotkeySpec),
+           let decoded = try? JSONDecoder().decode(HotkeySpec.self, from: data),
+           decoded.isValid {
+            self.annotateClipboardHotkeySpec = decoded
+        } else {
+            self.annotateClipboardHotkeySpec = nil
+        }
+
+        if let data = defaults.data(forKey: StorageKey.pinClipboardHotkeySpec),
+           let decoded = try? JSONDecoder().decode(HotkeySpec.self, from: data),
+           decoded.isValid {
+            self.pinClipboardHotkeySpec = decoded
+        } else {
+            self.pinClipboardHotkeySpec = nil
         }
 
         if let data = defaults.data(forKey: StorageKey.defaultColor),
@@ -310,6 +350,14 @@ public final class FeatureRegistry {
     private func persistCodable<T: Encodable>(_ value: T, forKey key: String) {
         if let encoded = try? JSONEncoder().encode(value) {
             defaults.set(encoded, forKey: key)
+        }
+    }
+
+    private func persistOptionalCodable<T: Encodable>(_ value: T?, forKey key: String) {
+        if let value {
+            persistCodable(value, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
         }
     }
 }

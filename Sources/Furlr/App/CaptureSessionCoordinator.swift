@@ -192,7 +192,105 @@ public final class CaptureSessionCoordinator {
         }
     }
 
-    /// Full teardown invoked on application termination (also closes standalone long-image editor window).
+    /// Currently open standalone annotation editor window (long screenshot, clipboard image, or pinned image).
+    public var activeImageEditorWindow: LongImageEditorWindow? {
+        longImageEditorWindow
+    }
+
+    /// Reads the current system clipboard image directly into the standalone annotation editor
+    /// (with full annotation tools, OCR, Smart Redact, Table Extract, Subject Lift, Backdrop, and Pin).
+    @discardableResult
+    public func openClipboardImageForAnnotation(from pasteboard: NSPasteboard = .general) -> Bool {
+        guard let clip = ClipboardImageReader.readImage(from: pasteboard) else {
+            FeedbackToastHUD.shared.show(
+                message: "剪贴板中没有可用图片",
+                symbol: "doc.on.clipboard",
+                onScreen: activeMouseScreenVisibleFrame(),
+                duration: 1.6
+            )
+            return false
+        }
+        return openImageForAnnotation(
+            clip.image,
+            logicalSize: clip.logicalSize,
+            scaleFactor: clip.scaleFactor,
+            sourceKind: .clipboardImage(filename: clip.sourceFilename)
+        )
+    }
+
+    /// Opens an in-memory `CGImage` directly inside the standalone annotation editor window.
+    @discardableResult
+    public func openImageForAnnotation(
+        _ image: CGImage,
+        logicalSize: CGSize,
+        scaleFactor: CGFloat,
+        sourceKind: ImageEditorSourceKind = .pinnedImage
+    ) -> Bool {
+        guard image.width > 0, image.height > 0 else { return false }
+        if state != .idle {
+            cancelSession(restorePreviousApp: false)
+        }
+        longImageEditorWindow?.closeAndRelease()
+        let saveToWorkbenchCallback = onAreaCaptureSucceeded ?? onSendToWorkbench
+        let resolvedScale: CGFloat
+        if scaleFactor >= 1.0 {
+            resolvedScale = scaleFactor
+        } else if logicalSize.width > 0 {
+            resolvedScale = max(1.0, CGFloat(image.width) / logicalSize.width)
+        } else {
+            resolvedScale = 1.0
+        }
+        let editor = LongImageEditorWindow(
+            stitchedImage: image,
+            scaleFactor: resolvedScale,
+            registry: registry,
+            hotkeyManager: hotkeyManager,
+            sourceKind: sourceKind,
+            onConfirmSaveToWorkbench: saveToWorkbenchCallback,
+            onFinished: { [weak self] in
+                self?.longImageEditorWindow = nil
+            }
+        )
+        longImageEditorWindow = editor
+        editor.presentAndFocus()
+        return true
+    }
+
+    /// Reads the current system clipboard image and immediately pins it as an always-on-top floating overlay.
+    @discardableResult
+    public func pinClipboardImage(
+        from pasteboard: NSPasteboard = .general,
+        pinManager: PinOverlayManager = .shared
+    ) -> Bool {
+        guard let clip = ClipboardImageReader.readImage(from: pasteboard) else {
+            FeedbackToastHUD.shared.show(
+                message: "剪贴板中没有可用图片",
+                symbol: "doc.on.clipboard",
+                onScreen: activeMouseScreenVisibleFrame(),
+                duration: 1.6
+            )
+            return false
+        }
+        if state != .idle {
+            cancelSession(restorePreviousApp: false)
+        }
+        pinManager.pin(
+            image: clip.image,
+            logicalImageSize: clip.logicalSize,
+            withinScreenVisibleFrame: activeMouseScreenVisibleFrame()
+        )
+        return true
+    }
+
+    private func activeMouseScreenVisibleFrame() -> CGRect {
+        let mouseLocation = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
+            return screen.visibleFrame
+        }
+        return NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+
+    /// Full teardown invoked on application termination (also closes standalone image editor window).
     public func tearDownAllTransientWindows() {
         cancelSession()
         longImageEditorWindow?.closeAndRelease()

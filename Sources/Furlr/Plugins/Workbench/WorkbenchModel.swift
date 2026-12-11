@@ -414,20 +414,38 @@ public final class WorkbenchStore {
     /// Imports an external image file (PNG/JPEG/HEIC/TIFF/WebP) dropped onto the Workbench.
     @discardableResult
     public func importImage(from url: URL) -> WorkbenchItem? {
-        guard let nsImage = NSImage(contentsOf: url) else { return nil }
-        var rect = CGRect(origin: .zero, size: nsImage.size)
-        guard let cgImage = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil),
-              cgImage.width > 0, cgImage.height > 0 else {
+        if let decoded = ClipboardImageReader.decodeImage(fromFileURL: url) {
+            return append(
+                image: decoded.image,
+                logicalSize: decoded.logicalSize,
+                scaleFactor: decoded.scaleFactor,
+                isCombiResult: false
+            )
+        }
+        guard let nsImage = NSImage(contentsOf: url),
+              let decoded = ClipboardImageReader.decodeImage(from: nsImage, sourceFilename: url.lastPathComponent) else {
             return nil
         }
-        let scale: CGFloat = (nsImage.size.width > 0)
-            ? max(1.0, (CGFloat(cgImage.width) / nsImage.size.width).rounded())
-            : 2.0
-        let logical = CGSize(
-            width: CGFloat(cgImage.width) / scale,
-            height: CGFloat(cgImage.height) / scale
+        return append(
+            image: decoded.image,
+            logicalSize: decoded.logicalSize,
+            scaleFactor: decoded.scaleFactor,
+            isCombiResult: false
         )
-        return append(image: cgImage, logicalSize: logical, scaleFactor: scale, isCombiResult: false)
+    }
+
+    /// Imports the current image from `pasteboard` (direct bitmap or Finder image file URL) into the Workbench.
+    @discardableResult
+    public func importImage(from pasteboard: NSPasteboard = .general) -> WorkbenchItem? {
+        guard let decoded = ClipboardImageReader.readImage(from: pasteboard) else {
+            return nil
+        }
+        return append(
+            image: decoded.image,
+            logicalSize: decoded.logicalSize,
+            scaleFactor: decoded.scaleFactor,
+            isCombiResult: false
+        )
     }
 
     public var enlargedItem: WorkbenchItem? {

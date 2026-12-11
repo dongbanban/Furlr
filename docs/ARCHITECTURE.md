@@ -291,7 +291,8 @@ Furlr/
 │       │   ├── TableExtractPlugin.swift    # [M6] macOS 26+ RecognizeDocumentsRequest 表格还原(HTML/TSV/MD)与非表格拦截
 │       │   └── SubjectLiftPlugin.swift     # [M6] 前景实例分割与透明通道边缘紧致裁切
 │       ├── Output/
-│       │   └── ClipboardWriter.swift       # [核心底座] NSPasteboard 图像/文本/多格式表格无痕写入
+│       │   ├── ClipboardWriter.swift       # [核心底座] NSPasteboard 图像/文本/多格式表格无痕写入
+│       │   └── ClipboardImageReader.swift  # [核心底座] NSPasteboard 位图/访达图片文件无损读取（EXIF/Retina DPI）
 │       └── Resources/
 │           └── Info.plist                  # LSUIElement = YES & 录屏权限描述
 └── Tests/FurlrTests/
@@ -303,6 +304,7 @@ Furlr/
     ├── ExtensionPluginsTests.swift         # M5 离线 OCR/QR、智能脱敏、吸色测距、衬底与贴图测试
     ├── AIVisionTranslateTests.swift        # M6 表格结构提取、非表格拒绝校验与透明通道抠图裁切测试
     ├── WorkbenchTests.swift                # 工作台生命周期、Combi Mode 布局校验、磁吸几何与宫格拼接测试
+    ├── ClipboardImageTests.swift           # 剪贴板图片读取、直接标注/贴图、贴图转标注与多热键测试
     └── AuditRegressionTests.swift          # 审计回归、热键生命周期恢复、悬停提示、光标、白底文本框与贴图钳制测试
 ```
 
@@ -338,7 +340,7 @@ Furlr/
 | 屏幕悬浮贴图对比 | `AppKit` | `NSPanel` (`.floating` 层级, `alphaValue` 透明度控制, `NSVisualEffectView` 可拖动顶栏, 实时屏幕边界钳制) | 默认贴靠当前屏幕右上角并自动级联避让，顶部抓手栏直观提示可拖动/滚轮调透明/Esc 取消；拖动时实时钳制 X/Y 边界最多截断自身宽高一半，获焦后按 `Esc` 即刻释放内存 |
 | 表格截图转 Excel/Markdown | `Vision` | `RecognizeDocumentsRequest`, `DocumentObservation.Container.Table` | macOS 26+ 原生表格结构化识别 + 多行多列/填充率校验回退；非表格或过小选区在选区内居中提示不支持 |
 | 一键主体免抠透明贴纸 | `Vision`, `CoreImage` | `VNGenerateForegroundInstanceMaskRequest`, `CIFilter.blendWithMask()` | ANE 神经网络前景实例掩码分割，合成透明通道 PNG 直进剪贴板 |
-| 系统剪贴板与多格式无痕导出 | `AppKit`, `UniformTypeIdentifiers` | `NSPasteboard.general`, `NSBitmapImageRep` (`.png` / `.jpeg`) | 剪贴板写入 Retina PNG 数据与点尺寸；显式另存支持 PNG / JPG / JPEG（JPG/JPEG 自动合成白色不透明背景） |
+| 系统剪贴板与多格式无痕导出 | `AppKit`, `ImageIO`, `UniformTypeIdentifiers` | `NSPasteboard.general`, `CGImageSource`, `NSBitmapImageRep` (`.png` / `.jpeg`) | 剪贴板写入 Retina PNG 数据与点尺寸，支持反向无损读取剪贴板位图与访达复制的图片文件（含 EXIF 方向校正与 DPI 识别）；显式另存支持 PNG / JPG / JPEG |
 
 ---
 
@@ -353,3 +355,4 @@ Furlr/
 7. **悬停多格式另存为（PNG / JPG / JPEG）**：新建 `HoverSaveFormatButton` 与 `HoverSaveFormatMenuManager`，悬停保存图标即刻展示 `PNG | JPG | JPEG` 选项（点击图标默认 PNG），并同步拓展至工作台右键菜单与悬浮贴图右键菜单。
 8. **OCR 识别成功轻提示 UI 升级**：将 `FeedbackToastHUD` 升级为圆润胶囊样式，以发丝分隔线 + 低饱和度无框 Accent 浅底按钮替代非激活窗下发白突兀的 `.borderedProminent` 按钮。
 9. **根治概率性非人为关闭/闪退 Bug**：通过排查 macOS 崩溃日志（`Furlr-*.ips`）定位到 `SelectionOverlayWindow.keyDown(with:)` 与 `SelectionView.keyDown(with:)` 在按下未绑定快捷键时产生响应链无限递归导致 `EXC_BAD_ACCESS` 栈溢出；分离 `SelectionView.handleKeyDown(_:) -> Bool` 并加入 `firstResponder !== selectionView` 与 `isForwardingKeyDown` 重入锁，同时在 `AppDelegate` 中禁用系统自动/突发终止与关窗退出策略，彻底消除闪退与异常退出。
+10. **剪贴板图片直接进标注 / 悬浮贴图**：新增 `ClipboardImageReader` 无损读取剪贴板位图与访达图片文件（自动校正 EXIF 旋转与 Retina DPI，忽略非图片文件图标）；升级 `LongImageEditorWindow` 支持剪贴板/贴图居中自适应缩放、`⌘±`/`⌘0` 缩放、渐变衬底与 `⇧⌘P` 转悬浮贴图；在菜单栏、设置中心（可选全局热键）、悬浮贴图（`⌘E`/右键转标注）与工作台（`⌘V` 粘贴、卡片右键悬浮贴图）全链路打通。

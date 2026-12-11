@@ -218,6 +218,14 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             return true
         }
 
+        // ⌘V: Paste image from system clipboard into Workbench
+        if isKeyEquivalent,
+           flags == .command,
+           charactersIgnoringModifiers?.lowercased() == "v" {
+            _ = pasteClipboardImage(from: .general)
+            return true
+        }
+
         // ⌫ / ⌦ (keyDown) or ⌘⌫ / ⌘⌦ (keyEquivalent): trigger batch-delete confirmation
         if (keyCode == 51 || keyCode == 117),
            store.isBatchSelecting,
@@ -230,6 +238,31 @@ public final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             }
         }
 
+        return false
+    }
+
+    /// Imports an image from `pasteboard` directly into the Workbench store and shows feedback HUD.
+    @discardableResult
+    public func pasteClipboardImage(from pasteboard: NSPasteboard = .general) -> Bool {
+        let screenFrame = window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        if store.importImage(from: pasteboard) != nil {
+            if NSApp != nil {
+                FeedbackToastHUD.shared.show(
+                    message: "已从剪贴板导入图片到工作台",
+                    symbol: "doc.on.clipboard",
+                    onScreen: screenFrame
+                )
+            }
+            return true
+        }
+        if NSApp != nil {
+            FeedbackToastHUD.shared.show(
+                message: "剪贴板中没有可用图片",
+                symbol: "doc.on.clipboard",
+                onScreen: screenFrame,
+                duration: 1.5
+            )
+        }
         return false
     }
 

@@ -15,6 +15,7 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
     private let containerView: PinContainerView
     private var onClosed: ((PinOverlayWindow) -> Void)?
     private var onSendToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)?
+    private var onOpenInEditor: ((CGImage, CGSize, CGFloat) -> Void)?
     private var isClampingMove: Bool = false
 
     public private(set) var currentOpacity: CGFloat = 1.0
@@ -79,6 +80,7 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
         logicalImageSize: CGSize,
         panelFrame: CGRect,
         onSendToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)? = nil,
+        onOpenInEditor: ((CGImage, CGSize, CGFloat) -> Void)? = nil,
         onClosed: @escaping (PinOverlayWindow) -> Void
     ) {
         self.pinnedImage = image
@@ -88,6 +90,7 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
             height: max(48, panelFrame.height - Self.headerHeight)
         )
         self.onSendToWorkbench = onSendToWorkbench
+        self.onOpenInEditor = onOpenInEditor
         self.onClosed = onClosed
 
         let localBounds = CGRect(origin: .zero, size: panelFrame.size)
@@ -95,7 +98,8 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
             frame: localBounds,
             image: image,
             headerHeight: Self.headerHeight,
-            canSendToWorkbench: onSendToWorkbench != nil
+            canSendToWorkbench: onSendToWorkbench != nil,
+            canOpenInEditor: onOpenInEditor != nil
         )
         self.containerView.autoresizingMask = [.width, .height]
 
@@ -125,6 +129,9 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
         }
         containerView.onSendToWorkbenchRequested = { [weak self] in
             self?.sendToWorkbench()
+        }
+        containerView.onOpenInEditorRequested = { [weak self] in
+            self?.openInEditor()
         }
         containerView.onResetOpacity = { [weak self] in
             self?.setOpacity(1.0)
@@ -199,6 +206,12 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
         FeedbackToastHUD.shared.show(message: "已发送到工作台", symbol: "square.grid.2x2", onScreen: screen?.visibleFrame)
     }
 
+    public func openInEditor() {
+        guard let pinnedImage, let onOpenInEditor else { return }
+        let scale = logicalImageSize.width > 0 ? max(1.0, CGFloat(pinnedImage.width) / logicalImageSize.width) : 2.0
+        onOpenInEditor(pinnedImage, logicalImageSize, scale)
+    }
+
     public func adjustOpacity(by scrollDeltaY: CGFloat) {
         let step = scrollDeltaY * 0.015
         setOpacity(currentOpacity + step)
@@ -261,6 +274,10 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
                 copyPinnedImage()
                 return
             }
+            if key == "e", onOpenInEditor != nil {
+                openInEditor()
+                return
+            }
             if key == "s" {
                 savePinnedImageToFile()
                 return
@@ -300,6 +317,10 @@ public final class PinOverlayWindow: NSPanel, NSWindowDelegate {
                 copyPinnedImage()
                 return true
             }
+            if key == "e", onOpenInEditor != nil {
+                openInEditor()
+                return true
+            }
             if key == "s" {
                 savePinnedImageToFile()
                 return true
@@ -328,6 +349,7 @@ public final class PinOverlayManager {
 
     public private(set) var activePins: [PinOverlayWindow] = []
     public var onSendToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)?
+    public var onOpenInEditor: ((CGImage, CGSize, CGFloat) -> Void)?
     public var onPinsChanged: (() -> Void)?
 
     public var hasClickThroughPins: Bool {
@@ -358,7 +380,8 @@ public final class PinOverlayManager {
             image: image,
             logicalImageSize: logicalImageSize,
             panelFrame: panelFrame,
-            onSendToWorkbench: onSendToWorkbench
+            onSendToWorkbench: onSendToWorkbench,
+            onOpenInEditor: onOpenInEditor
         ) { [weak self] closed in
             self?.activePins.removeAll { $0 === closed }
             self?.onPinsChanged?()
@@ -402,6 +425,7 @@ private final class PinContainerView: NSView {
     private var image: CGImage?
     private let headerHeight: CGFloat
     private let canSendToWorkbench: Bool
+    private let canOpenInEditor: Bool
     private let headerEffectView = NSVisualEffectView()
     private let dragHintLabel = NSTextField(labelWithString: "拖动 · 滚轮透明 · ⌥滚轮缩放 · Esc 关")
     private let opacityLabel = NSTextField(labelWithString: "")
@@ -412,6 +436,7 @@ private final class PinContainerView: NSView {
     var onCopyRequested: (() -> Void)?
     var onSaveRequested: ((ImageExportFormat) -> Void)?
     var onSendToWorkbenchRequested: (() -> Void)?
+    var onOpenInEditorRequested: (() -> Void)?
     var onResetOpacity: (() -> Void)?
     var onResetZoom: (() -> Void)?
     var onToggleClickThrough: (() -> Void)?
@@ -423,10 +448,17 @@ private final class PinContainerView: NSView {
     private var dragStartWindowOrigin: CGPoint?
     private var hoverTrackingArea: NSTrackingArea?
 
-    init(frame: CGRect, image: CGImage, headerHeight: CGFloat, canSendToWorkbench: Bool = false) {
+    init(
+        frame: CGRect,
+        image: CGImage,
+        headerHeight: CGFloat,
+        canSendToWorkbench: Bool = false,
+        canOpenInEditor: Bool = false
+    ) {
         self.image = image
         self.headerHeight = headerHeight
         self.canSendToWorkbench = canSendToWorkbench
+        self.canOpenInEditor = canOpenInEditor
         self.imageCanvasView = PinImageLayerView(
             frame: CGRect(x: 0, y: 0, width: frame.width, height: max(1, frame.height - headerHeight)),
             image: image
@@ -659,6 +691,12 @@ private final class PinContainerView: NSView {
         copyItem.target = self
         menu.addItem(copyItem)
 
+        if canOpenInEditor {
+            let editItem = NSMenuItem(title: "在标注窗口中打开 (⌘E)", action: #selector(handleOpenInEditor), keyEquivalent: "")
+            editItem.target = self
+            menu.addItem(editItem)
+        }
+
         let saveParentItem = NSMenuItem(title: "另存为图片", action: nil, keyEquivalent: "")
         let saveSubmenu = NSMenu()
         for format in ImageExportFormat.allCases {
@@ -703,6 +741,7 @@ private final class PinContainerView: NSView {
     }
 
     @objc private func handleCopy() { onCopyRequested?() }
+    @objc private func handleOpenInEditor() { onOpenInEditorRequested?() }
     @objc private func handleSaveFormat(_ sender: NSMenuItem) {
         let format = (sender.representedObject as? String).flatMap(ImageExportFormat.init(rawValue:)) ?? .png
         onSaveRequested?(format)

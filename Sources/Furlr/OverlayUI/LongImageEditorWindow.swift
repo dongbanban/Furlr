@@ -1,11 +1,42 @@
 import AppKit
 import SwiftUI
 
-/// Adaptive scrollable editor window for stitched long images.
+/// Source context for standalone `LongImageEditorWindow` annotation sessions.
+public enum ImageEditorSourceKind: Equatable, Sendable {
+    case longScreenshot
+    case clipboardImage(filename: String?)
+    case pinnedImage
+
+    public var windowTitlePrefix: String {
+        switch self {
+        case .longScreenshot:
+            return "长截图标注"
+        case .clipboardImage(let filename):
+            if let filename, !filename.isEmpty {
+                return "剪贴板标注 · \(filename)"
+            }
+            return "剪贴板标注"
+        case .pinnedImage:
+            return "贴图标注"
+        }
+    }
+
+    public var scanSubjectTitle: String {
+        switch self {
+        case .longScreenshot:
+            return "长图"
+        case .clipboardImage, .pinnedImage:
+            return "图片"
+        }
+    }
+}
+
+/// Adaptive scrollable editor window for stitched long images, clipboard images, and pinned images.
 /// Reuses `AnnotationCanvasView`, `FeatureRegistry`, `FloatingToolbarView`, and `CompositeRenderer`
 /// so all enabled annotation modules work identically to static screenshots.
 @MainActor
 public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
+    public let sourceKind: ImageEditorSourceKind
     private var stitchedImage: CGImage?
     private let logicalSize: CGSize
     private let scaleFactor: CGFloat
@@ -23,20 +54,34 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private var activeStrokeWidth: StrokeWidthPreset
     private var activeFontSize: CGFloat
     private var isInspectorActive: Bool = false
+    private var isBackdropActive: Bool = false
     private var activeTasks: [Task<Void, Never>] = []
     private var onConfirmSaveToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)?
     private var onFinished: (() -> Void)?
 
-    private static let disabledActionPlugins: Set<PluggableFeature> = [.pin, .backdrop]
+    public static func disabledActionPlugins(for sourceKind: ImageEditorSourceKind) -> Set<PluggableFeature> {
+        switch sourceKind {
+        case .longScreenshot:
+            return [.pin, .backdrop]
+        case .clipboardImage, .pinnedImage:
+            return []
+        }
+    }
+
+    private var disabledActionPlugins: Set<PluggableFeature> {
+        Self.disabledActionPlugins(for: sourceKind)
+    }
 
     public init(
         stitchedImage: CGImage,
         scaleFactor: CGFloat,
         registry: FeatureRegistry,
         hotkeyManager: HotkeyManager,
+        sourceKind: ImageEditorSourceKind = .longScreenshot,
         onConfirmSaveToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)? = nil,
         onFinished: @escaping () -> Void
     ) {
+        self.sourceKind = sourceKind
         self.stitchedImage = stitchedImage
         self.scaleFactor = max(1.0, scaleFactor)
         self.logicalSize = CGSize(
@@ -69,7 +114,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             annotationCanvas: annotationCanvas
         )
 
-        let screenVisible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let screenVisible = Self.activeMouseScreenVisibleFrame()
         let windowWidth = min(max(logicalSize.width + 48, 480), screenVisible.width * 0.85)
         let windowHeight = min(max(logicalSize.height + 92, 420), screenVisible.height * 0.86)
         let windowRect = CGRect(
@@ -86,13 +131,21 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             defer: false
         )
 
-        self.title = "长截图标注（\(stitchedImage.width) × \(stitchedImage.height)）"
+        self.title = "\(sourceKind.windowTitlePrefix)（\(stitchedImage.width) × \(stitchedImage.height)）"
         self.isReleasedWhenClosed = false
         self.delegate = self
 
         setupContentHierarchy()
         wireCallbacks()
         refreshToolbar()
+    }
+
+    private static func activeMouseScreenVisibleFrame() -> CGRect {
+        let mouseLocation = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouseLocation) }) {
+            return screen.visibleFrame
+        }
+        return NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
     }
 
     private func setupContentHierarchy() {
@@ -113,13 +166,28 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         scrollView.maxMagnification = 4.0
         scrollView.drawsBackground = true
         scrollView.backgroundColor = NSColor.windowBackgroundColor
+
+        let centeredClipView = CenteredEditorClipView()
+        centeredClipView.drawsBackground = true
+        centeredClipView.backgroundColor = NSColor.windowBackgroundColor
+        scrollView.contentView = centeredClipView
         scrollView.documentView = documentContainerView
 
-        // Scroll to top of the long image initially
-        if let clipView = scrollView.contentView as NSClipView? {
+        switch sourceKind {
+        case .longScreenshot:
+            // Scroll to top of the long image initially at 100% scale
             let topPoint = NSPoint(x: 0, y: max(0, logicalSize.height - scrollView.bounds.height))
-            clipView.scroll(to: topPoint)
-            scrollView.reflectScrolledClipView(clipView)
+            centeredClipView.scroll(to: topPoint)
+            scrollView.reflectScrolledClipView(centeredClipView)
+        case .clipboardImage, .pinnedImage:
+            // Fit oversized clipboard/pinned images cleanly inside the initial viewport without upscaling
+            let availW = max(1, scrollView.bounds.width - 28)
+            let availH = max(1, scrollView.bounds.height - 28)
+            let fitScale = min(1.0, min(availW / max(1, logicalSize.width), availH / max(1, logicalSize.height)))
+            let clampedFit = max(scrollView.minMagnification, fitScale)
+            scrollView.magnification = clampedFit
+            centeredClipView.scroll(to: centeredClipView.constrainBoundsRect(centeredClipView.bounds).origin)
+            scrollView.reflectScrolledClipView(centeredClipView)
         }
 
         rootView.addSubview(scrollView)
@@ -153,7 +221,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         documentContainerView.onShortcutKey = { [weak self] key in
             guard let self, !self.annotationCanvas.isEditingText else { return false }
             guard let feature = self.registry.feature(forShortcut: key),
-                  !Self.disabledActionPlugins.contains(feature) else {
+                  !self.disabledActionPlugins.contains(feature) else {
                 return false
             }
             if feature.isAnnotationTool {
@@ -206,8 +274,33 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
                 saveToFile()
                 return true
             }
+            if key == "p", flags.contains(.shift), !disabledActionPlugins.contains(.pin) {
+                pinCurrentImage()
+                return true
+            }
+            if key == "=" || key == "+" {
+                adjustZoom(byMultiplier: 1.15)
+                return true
+            }
+            if key == "-" {
+                adjustZoom(byMultiplier: 0.87)
+                return true
+            }
+            if key == "0" {
+                setZoom(1.0)
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    private func adjustZoom(byMultiplier multiplier: CGFloat) {
+        setZoom(scrollView.magnification * multiplier)
+    }
+
+    private func setZoom(_ scale: CGFloat) {
+        let clamped = min(max(scale, scrollView.minMagnification), scrollView.maxMagnification)
+        scrollView.magnification = clamped
     }
 
     /// Reconciles active tool, default annotation styles, and floating toolbar layout when Settings change mid-edit.
@@ -216,6 +309,9 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if !registry.isEnabled(.inspector) && isInspectorActive {
             isInspectorActive = false
             documentContainerView.inspectorEngine = nil
+        }
+        if !registry.isEnabled(.backdrop) && isBackdropActive {
+            isBackdropActive = false
         }
         annotationCanvas.activeTool = activeTool
         annotationCanvas.activeColor = registry.isPaletteVisible ? activeColor : registry.defaultColor
@@ -230,14 +326,16 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     public func presentAndFocus() {
         makeKeyAndOrderFront(nil)
         makeFirstResponder(documentContainerView)
-        if hotkeyManager.currentSpec == .selectAllConflictSpec {
+        if hotkeyManager.hasSelectAllConflictSpec {
             hotkeyManager.setSuspended(true, reason: .editorWindowActive)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        if let app = NSApp {
+            app.activate(ignoringOtherApps: true)
+        }
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {
-        if hotkeyManager.currentSpec == .selectAllConflictSpec {
+        if hotkeyManager.hasSelectAllConflictSpec {
             hotkeyManager.setSuspended(true, reason: .editorWindowActive)
         }
         if !annotationCanvas.isEditingText {
@@ -254,16 +352,28 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     }
 
     private func triggerActionPlugin(_ plugin: PluggableFeature) {
-        guard registry.isEnabled(plugin), !Self.disabledActionPlugins.contains(plugin) else { return }
+        guard registry.isEnabled(plugin), !disabledActionPlugins.contains(plugin) else { return }
         switch plugin {
         case .ocr:
             runOCRPlugin()
+        case .pin:
+            pinCurrentImage()
         case .smartRedact:
             runSmartRedactPlugin()
         case .inspector:
             isInspectorActive.toggle()
             documentContainerView.inspectorEngine = isInspectorActive ? stitchedImage.flatMap { PixelInspectorEngine(image: $0) } : nil
             documentContainerView.refreshCursorForCurrentMouseLocation()
+            refreshToolbar()
+        case .backdrop:
+            isBackdropActive.toggle()
+            if isBackdropActive {
+                FeedbackToastHUD.shared.show(
+                    message: "已启用「\(registry.backdropPreset.title)」渐变衬底",
+                    symbol: PluggableFeature.backdrop.symbolName,
+                    onScreen: screen?.visibleFrame
+                )
+            }
             refreshToolbar()
         case .tableExtract:
             runTableExtractPlugin()
@@ -284,6 +394,30 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             mosaicCache: annotationCanvas.mosaicCache,
             mosaicStyle: registry.mosaicStyle
         ) ?? image
+    }
+
+    private func renderCurrentOutput() -> (image: CGImage, logicalSize: CGSize)? {
+        guard var output = renderCurrentComposited() else { return nil }
+        var outputLogicalSize = logicalSize
+        if isBackdropActive,
+           registry.isEnabled(.backdrop),
+           !disabledActionPlugins.contains(.backdrop) {
+            let padding: CGFloat = 28
+            if let framed = BackdropPlugin.composeBackdrop(
+                around: output,
+                preset: registry.backdropPreset,
+                paddingPoints: padding,
+                cornerRadiusPoints: 12,
+                scaleFactor: scaleFactor
+            ) {
+                output = framed
+                outputLogicalSize = CGSize(
+                    width: outputLogicalSize.width + padding * 2,
+                    height: outputLogicalSize.height + padding * 2
+                )
+            }
+        }
+        return (output, outputLogicalSize)
     }
 
     private func runOCRPlugin() {
@@ -325,13 +459,14 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         let docBounds = CGRect(origin: .zero, size: logicalSize)
         let pixelScale = registry.mosaicPixelScale
         let screenFrame = screen?.visibleFrame
-        FeedbackToastHUD.shared.show(message: "正在扫描长图内的敏感信息…", symbol: PluggableFeature.smartRedact.symbolName, onScreen: screenFrame, duration: 1.0)
+        let subject = sourceKind.scanSubjectTitle
+        FeedbackToastHUD.shared.show(message: "正在扫描\(subject)内的敏感信息…", symbol: PluggableFeature.smartRedact.symbolName, onScreen: screenFrame, duration: 1.0)
         let task = Task { @MainActor [weak self] in
             do {
                 let items = try await SmartRedactPlugin.generateMosaicItems(in: image, selectionRectInView: docBounds, pixelScale: pixelScale)
                 guard let self, !Task.isCancelled else { return }
                 if items.isEmpty {
-                    FeedbackToastHUD.shared.show(message: "未在长图内识别到敏感信息", symbol: "info.circle.fill", onScreen: screenFrame)
+                    FeedbackToastHUD.shared.show(message: "未在\(subject)内识别到敏感信息", symbol: "info.circle.fill", onScreen: screenFrame)
                 } else {
                     self.annotationCanvas.document.appendBatch(items)
                     self.annotationCanvas.needsDisplay = true
@@ -391,6 +526,9 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if isInspectorActive {
             activePlugins.insert(.inspector)
         }
+        if isBackdropActive {
+            activePlugins.insert(.backdrop)
+        }
         let confirmTip = registry.isEnabled(.workbench)
             ? "确定并复制（同步存入工作台） (Return)"
             : "确定并复制到剪贴板 (Return)"
@@ -422,6 +560,11 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
                 if self.annotationCanvas.document.resizeSelectedText(to: size) {
                     self.annotationCanvas.needsDisplay = true
                 }
+                self.refreshToolbar()
+            },
+            onSelectBackdropPreset: { [weak self] preset in
+                guard let self else { return }
+                self.registry.backdropPreset = preset
                 self.refreshToolbar()
             },
             onTriggerScrollCapture: {},
@@ -460,13 +603,14 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             activeColor: activeColor,
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
+            activeBackdropPreset: registry.backdropPreset,
             canUndo: doc.canUndo,
             canRedo: doc.canRedo,
             activePluginFeatures: activePlugins,
             isPreviewMode: false,
             hideScrollCaptureButton: true,
             hideActionPlugins: false,
-            disabledActionPlugins: Self.disabledActionPlugins,
+            disabledActionPlugins: disabledActionPlugins,
             maxWidth: max(360, rootView.bounds.width - 24),
             confirmTooltip: confirmTip,
             actions: actions
@@ -536,24 +680,44 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         let targetScreenFrame = screen?.visibleFrame
         let workbenchEnabled = registry.isEnabled(.workbench)
         let saveCallback = onConfirmSaveToWorkbench
+        let isLong = (sourceKind == .longScreenshot)
         var copied = false
-        if let composited = renderCurrentComposited() {
-            copied = ClipboardWriter.writeImage(composited, pointSize: logicalSize)
+        if let output = renderCurrentOutput() {
+            copied = ClipboardWriter.writeImage(output.image, pointSize: output.logicalSize)
             if copied, workbenchEnabled {
-                saveCallback?(composited, logicalSize, scaleFactor)
+                saveCallback?(output.image, output.logicalSize, scaleFactor)
             }
         }
         closeAndRelease()
         if copied {
-            let message = workbenchEnabled ? "长图已复制到剪贴板并存入工作台" : "已复制到剪贴板"
+            let message: String
+            if workbenchEnabled {
+                message = isLong ? "长图已复制到剪贴板并存入工作台" : "已复制到剪贴板并存入工作台"
+            } else {
+                message = "已复制到剪贴板"
+            }
             FeedbackToastHUD.shared.show(message: message, onScreen: targetScreenFrame)
         }
     }
 
+    public func pinCurrentImage() {
+        let targetScreenFrame = screen?.visibleFrame
+        guard let output = renderCurrentOutput() else { return }
+        closeAndRelease()
+        PinOverlayManager.shared.pin(
+            image: output.image,
+            logicalImageSize: output.logicalSize,
+            withinScreenVisibleFrame: targetScreenFrame
+        )
+    }
+
     public func saveToFile(format: ImageExportFormat = .png) {
-        guard let composited = renderCurrentComposited() else { return }
-        if ClipboardWriter.saveImageWithPanel(composited, pointSize: logicalSize, format: format) {
-            FeedbackToastHUD.shared.show(message: "已保存长图 \(format.displayTitle) 文件", onScreen: screen?.visibleFrame)
+        guard let output = renderCurrentOutput() else { return }
+        if ClipboardWriter.saveImageWithPanel(output.image, pointSize: output.logicalSize, format: format) {
+            let message = (sourceKind == .longScreenshot)
+                ? "已保存长图 \(format.displayTitle) 文件"
+                : "已保存 \(format.displayTitle) 文件"
+            FeedbackToastHUD.shared.show(message: message, onScreen: screen?.visibleFrame)
         }
     }
 
@@ -584,6 +748,24 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if stitchedImage != nil {
             closeAndRelease()
         }
+    }
+}
+
+/// NSClipView subclass keeping smaller clipboard/pinned images centered inside the editor viewport
+/// while allowing oversized or tall long images to scroll freely.
+@MainActor
+private final class CenteredEditorClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        guard let documentView else { return rect }
+        let docFrame = documentView.frame
+        if docFrame.width < rect.width {
+            rect.origin.x = ((docFrame.width - rect.width) / 2.0).rounded()
+        }
+        if docFrame.height < rect.height {
+            rect.origin.y = ((docFrame.height - rect.height) / 2.0).rounded()
+        }
+        return rect
     }
 }
 
