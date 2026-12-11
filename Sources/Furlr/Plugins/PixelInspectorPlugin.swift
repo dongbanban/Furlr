@@ -171,6 +171,7 @@ public final class PixelInspectorEngine: @unchecked Sendable {
     }
 
     /// Renders crisp restrained pixel loupe + smart edge distance guide lines directly inside `SelectionView`.
+    @MainActor
     public static func drawOverlay(snapshot: PixelInspectorSnapshot, in context: CGContext, viewBounds: CGRect) {
         context.saveGState()
         defer { context.restoreGState() }
@@ -183,7 +184,7 @@ public final class PixelInspectorEngine: @unchecked Sendable {
         let downPt = CGFloat(snapshot.distances.downPixels) / scale
 
         // 1. Hairline smart ruler guide lines to detected adjacent edges
-        context.setStrokeColor(NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor)
+        context.setStrokeColor(AppTheme.resolvedAccentCGColor(alpha: 0.88))
         context.setLineWidth(1.0)
         // Horizontal line
         context.move(to: CGPoint(x: pt.x - leftPt, y: pt.y))

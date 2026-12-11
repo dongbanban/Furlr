@@ -309,6 +309,11 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     private func drawCounterHoverRing(center: CGPoint, radius: CGFloat, in context: CGContext) {
         context.saveGState()
         let ringRect = CGRect(
@@ -317,7 +322,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             width: (radius + 2.5) * 2,
             height: (radius + 2.5) * 2
         )
-        context.setStrokeColor(NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor)
+        context.setStrokeColor(AppTheme.resolvedAccentCGColor(for: effectiveAppearance, alpha: 0.78))
         context.setLineWidth(1.5)
         context.strokeEllipse(in: ringRect)
         context.restoreGState()
@@ -1068,7 +1073,7 @@ private final class DraggableTextEditorBox: NSView {
         inputCardView.layer?.backgroundColor = NSColor.white.cgColor
         inputCardView.layer?.cornerRadius = 8.0
         inputCardView.layer?.masksToBounds = true
-        inputCardView.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.62).cgColor
+        inputCardView.layer?.borderColor = AppTheme.resolvedAccentCGColor(for: effectiveAppearance, alpha: 0.65)
         inputCardView.layer?.borderWidth = 1.0
 
         textView.frame = inputCardView.bounds
@@ -1176,6 +1181,11 @@ private final class DraggableTextEditorBox: NSView {
         return super.hitTest(point)
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        inputCardView.layer?.borderColor = AppTheme.resolvedAccentCGColor(for: effectiveAppearance, alpha: 0.65)
+    }
+
     func updateTextColor(_ color: NSColor) {
         applyInkStyling(color: color)
     }
@@ -1206,7 +1216,7 @@ private final class DraggableTextEditorBox: NSView {
             if let storage = textView.textStorage, storage.length > 0 {
                 storage.addAttribute(.shadow, value: subtleShadow, range: NSRange(location: 0, length: storage.length))
             }
-            textView.insertionPointColor = NSColor.controlAccentColor
+            textView.insertionPointColor = AppTheme.accentNSColor
         } else {
             textView.typingAttributes.removeValue(forKey: .shadow)
             if let storage = textView.textStorage, storage.length > 0 {
@@ -1232,7 +1242,7 @@ private final class TextBoxControlPillView: NSView {
         self.confirmButton = TextBoxHoverIconButton(
             symbolName: "checkmark",
             tooltip: "完成输入 (⌘Return)",
-            hoverTint: .controlAccentColor
+            hoverTint: AppTheme.accentNSColor
         )
         self.removeButton = TextBoxHoverIconButton(
             symbolName: "xmark",

@@ -132,7 +132,7 @@ public struct SettingsCenterView: View {
     private enum Tab: String, CaseIterable, Identifiable {
         case features = "功能模块"
         case general = "通用与热键"
-        case defaults = "默认样式"
+        case defaults = "外观与样式"
 
         var id: String { rawValue }
 
@@ -192,6 +192,7 @@ public struct SettingsCenterView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 640, minHeight: 560)
+        .furlrThemed(registry: registry)
     }
 }
 
@@ -591,11 +592,11 @@ private struct HotkeyRecorderControl: View {
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(recordingThis ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                        .fill(recordingThis ? AppTheme.accent.opacity(0.16) : Color.primary.opacity(0.06))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(recordingThis ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 0.75)
+                        .strokeBorder(recordingThis ? AppTheme.accent : Color.primary.opacity(0.15), lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)
@@ -644,11 +645,11 @@ private struct OptionalHotkeyRecorderControl: View {
                 .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(recordingThis ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                        .fill(recordingThis ? AppTheme.accent.opacity(0.16) : Color.primary.opacity(0.06))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(recordingThis ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 0.75)
+                        .strokeBorder(recordingThis ? AppTheme.accent : Color.primary.opacity(0.15), lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)
@@ -658,13 +659,85 @@ private struct OptionalHotkeyRecorderControl: View {
     }
 }
 
-// MARK: - Tab 3: Default Annotation Styles
+// MARK: - Tab 3: Appearance, Noble Theme & Default Annotation Styles
 
 private struct DefaultStylesSettingsTab: View {
     @Bindable var registry: FeatureRegistry
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Form {
+            Section {
+                Picker("外观模式", selection: $registry.appearanceMode) {
+                    ForEach(AppAppearanceMode.allCases) { mode in
+                        Label(mode.title, systemImage: mode.symbolName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("应用主题色系")
+                        Spacer()
+                        Text("\(registry.themePalette.title) · \(registry.themePalette.englishName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach(AppThemePalette.allCases) { palette in
+                            ThemePaletteCard(
+                                palette: palette,
+                                isSelected: registry.themePalette == palette,
+                                isDark: colorScheme == .dark
+                            ) {
+                                registry.themePalette = palette
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("全局消息提示预览")
+                        Text("屏幕顶部居中灵动胶囊，自适应浅色与深色模式")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("成功提示") {
+                        FeedbackToastHUD.shared.show(
+                            message: "已复制到剪贴板并存入工作台",
+                            tone: .success
+                        )
+                    }
+                    .controlSize(.small)
+                    Button("带操作按钮") {
+                        FeedbackToastHUD.shared.show(
+                            message: "已识别 128 字并复制",
+                            symbol: "doc.text.viewfinder",
+                            tone: .success,
+                            actionTitle: "查看全文",
+                            onAction: {}
+                        )
+                    }
+                    .controlSize(.small)
+                    Button("主题信息") {
+                        FeedbackToastHUD.shared.show(
+                            message: "正在扫描选区内的敏感信息…",
+                            symbol: PluggableFeature.smartRedact.symbolName,
+                            tone: .info
+                        )
+                    }
+                    .controlSize(.small)
+                }
+            } header: {
+                Text("外观与主题色")
+            } footer: {
+                Text("每套典雅主题色均针对浅色与深色模式独立校准对比度，实时应用于工具栏、选区控件、工作台与全局消息提示。")
+            }
+
             Section("默认标注外观") {
                 HStack {
                     Text("默认标注颜色")
@@ -681,7 +754,7 @@ private struct DefaultStylesSettingsTab: View {
                                     .overlay(
                                         Circle()
                                             .strokeBorder(
-                                                isSelected ? Color.accentColor : Color.primary.opacity(0.22),
+                                                isSelected ? AppTheme.accent : Color.primary.opacity(0.22),
                                                 lineWidth: isSelected ? 2 : 0.75
                                             )
                                     )
@@ -786,5 +859,103 @@ private struct DefaultStylesSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+private struct ThemePaletteCard: View {
+    let palette: AppThemePalette
+    let isSelected: Bool
+    let isDark: Bool
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    private var tones: AppThemePalette.ToneSet {
+        palette.tones(isDark: isDark)
+    }
+
+    var body: some View {
+        let accent = tones.accent.swiftUIColor
+        let fill = tones.accentFill.swiftUIColor
+        let secondary = tones.accentSecondary.swiftUIColor
+
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .center) {
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: [secondary, fill],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .frame(width: 24, height: 24)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(Color.white.opacity(isDark ? 0.32 : 0.55), lineWidth: 0.75)
+                            )
+                            .shadow(color: fill.opacity(isDark ? 0.45 : 0.28), radius: 5, x: 0, y: 2)
+
+                        // Light/Dark dual-tone sheen dot
+                        Circle()
+                            .fill(Color.white.opacity(0.35))
+                            .frame(width: 7, height: 7)
+                            .offset(x: -4.5, y: -4.5)
+                    }
+
+                    Spacer()
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(palette.title)
+                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? accent : Color.primary)
+                        .lineLimit(1)
+
+                    Text(palette.subtitle)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? accent.opacity(isDark ? 0.16 : 0.10)
+                            : (isHovered ? Color.primary.opacity(0.06) : Color.primary.opacity(0.03))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        isSelected
+                            ? accent.opacity(isDark ? 0.75 : 0.65)
+                            : Color.primary.opacity(isHovered ? 0.20 : 0.10),
+                        lineWidth: isSelected ? 1.5 : 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .overlay(
+            AlwaysActiveHoverDetector(
+                tooltipTitle: "\(palette.title) (\(palette.englishName))",
+                tooltipDetail: palette.subtitle
+            ) { hovering in
+                isHovered = hovering
+            }
+        )
     }
 }

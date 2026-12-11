@@ -111,10 +111,10 @@ public struct WorkbenchView: View {
 
             if isExternalDropTargeted && store.enlargedItem == nil {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.10))
+                    .fill(AppTheme.accent.opacity(0.10))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                            .strokeBorder(AppTheme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
                     )
                     .overlay {
                         VStack(spacing: 6) {
@@ -123,7 +123,7 @@ public struct WorkbenchView: View {
                             Text("松开导入外部图片到工作台")
                                 .font(.system(size: 13.5, weight: .semibold))
                         }
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(AppTheme.accent)
                     }
                     .padding(12)
                     .allowsHitTesting(false)
@@ -139,6 +139,7 @@ public struct WorkbenchView: View {
                 showClearConfirmPopover = false
             }
         }
+        .furlrThemed(registry: registry)
     }
 
     private func handleExternalFileDrop(providers: [NSItemProvider]) -> Bool {
@@ -255,7 +256,7 @@ public struct WorkbenchView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "square.grid.2x2")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(AppTheme.accent)
                     Text("工作台")
                         .font(.system(size: 13.5, weight: .semibold))
                     Text("\(store.items.count)")
@@ -270,12 +271,12 @@ public struct WorkbenchView: View {
                     if store.isBatchSelecting {
                         Text("批量选择")
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(AppTheme.accent)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
                                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.12))
+                                    .fill(AppTheme.accent.opacity(0.12))
                             )
                     }
                 }
@@ -342,6 +343,7 @@ public struct WorkbenchView: View {
                                     }
                                 }
                                 .padding(12)
+                                .furlrThemed(registry: registry)
                             }
                         }
                     }
@@ -453,7 +455,7 @@ private struct WorkbenchNormalGalleryView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
+                                    .strokeBorder(AppTheme.accent, lineWidth: 1.5)
                             )
                             .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
                             .position(dragPointer)
@@ -462,10 +464,10 @@ private struct WorkbenchNormalGalleryView: View {
 
                     if store.isBatchSelecting, let marqueeRect = activeMarqueeRect {
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.14))
+                            .fill(AppTheme.accent.opacity(0.14))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .strokeBorder(Color.accentColor.opacity(0.75), lineWidth: 1.0)
+                                    .strokeBorder(AppTheme.accent.opacity(0.75), lineWidth: 1.0)
                             )
                             .frame(width: marqueeRect.width, height: marqueeRect.height)
                             .position(x: marqueeRect.midX, y: marqueeRect.midY)
@@ -550,7 +552,7 @@ private struct WorkbenchNormalGalleryView: View {
         return HStack(spacing: 10) {
             Image(systemName: hasSelection ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.system(size: 13))
-                .foregroundStyle(hasSelection ? Color.accentColor : Color.secondary)
+                .foregroundStyle(hasSelection ? AppTheme.accent : Color.secondary)
 
             Text(
                 hasSelection
@@ -616,6 +618,7 @@ private struct WorkbenchNormalGalleryView: View {
                     }
                 }
                 .padding(12)
+                .furlrThemed()
             }
         }
         .padding(.horizontal, 14)
@@ -649,15 +652,15 @@ private struct WorkbenchNormalGalleryView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.10) : Color.clear)
+                    .fill(isSelected ? AppTheme.accent.opacity(0.10) : Color.clear)
                     .allowsHitTesting(false)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
                         isSelected || isDropTarget
-                            ? Color.accentColor
-                            : (isBatch && isHovered ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.14)),
+                            ? AppTheme.accent
+                            : (isBatch && isHovered ? AppTheme.accent.opacity(0.45) : Color.primary.opacity(0.14)),
                         lineWidth: (isSelected || isDropTarget) ? 2.5 : (isBatch && isHovered ? 1.5 : 0.5)
                     )
             )
@@ -990,11 +993,11 @@ private struct CombiFreeSnapWorkspaceView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.accentColor, lineWidth: isMagneticallyEngaged ? 2.2 : 1.5)
+                                .strokeBorder(AppTheme.accent, lineWidth: isMagneticallyEngaged ? 2.2 : 1.5)
                         )
                         .scaleEffect(isMagneticallyEngaged ? 0.94 : 1.0)
                         .shadow(
-                            color: isMagneticallyEngaged ? Color.accentColor.opacity(0.36) : Color.black.opacity(0.24),
+                            color: isMagneticallyEngaged ? AppTheme.accent.opacity(0.36) : Color.black.opacity(0.24),
                             radius: isMagneticallyEngaged ? 12 : 10,
                             x: 0,
                             y: 4
@@ -1058,15 +1061,15 @@ private struct CombiFreeSnapWorkspaceView: View {
 
         return ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.accentColor.opacity(0.18))
+                .fill(AppTheme.accent.opacity(0.18))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                        .strokeBorder(AppTheme.accent, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                 )
                 .overlay {
                     Image(systemName: iconName)
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(AppTheme.accent)
                 }
 
             if let dir = candidate.direction {
@@ -1083,25 +1086,25 @@ private struct CombiFreeSnapWorkspaceView: View {
         switch direction {
         case .top:
             Capsule()
-                .fill(Color.accentColor)
+                .fill(AppTheme.accent)
                 .frame(width: max(24, size.width * 0.72), height: 4)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .offset(y: 1)
         case .bottom:
             Capsule()
-                .fill(Color.accentColor)
+                .fill(AppTheme.accent)
                 .frame(width: max(24, size.width * 0.72), height: 4)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .offset(y: -1)
         case .left:
             Capsule()
-                .fill(Color.accentColor)
+                .fill(AppTheme.accent)
                 .frame(width: 4, height: max(24, size.height * 0.72))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .offset(x: 1)
         case .right:
             Capsule()
-                .fill(Color.accentColor)
+                .fill(AppTheme.accent)
                 .frame(width: 4, height: max(24, size.height * 0.72))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .offset(x: -1)
@@ -1161,7 +1164,7 @@ private struct CombiFreeSnapWorkspaceView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(validation.isValid ? Color.accentColor.opacity(0.50) : Color.orange.opacity(0.65), lineWidth: 1)
+                    .strokeBorder(validation.isValid ? AppTheme.accent.opacity(0.50) : Color.orange.opacity(0.65), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.08), radius: 8, x: 0, y: 2)
             .animation(.easeInOut(duration: 0.16), value: store.combiSpacing)
@@ -1192,7 +1195,7 @@ private struct CombiFreeSnapWorkspaceView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: cellCornerRadius, style: .continuous)
                     .strokeBorder(
-                        isRecentlySnapped || isSnapAnchor ? Color.accentColor : idleBorderColor,
+                        isRecentlySnapped || isSnapAnchor ? AppTheme.accent : idleBorderColor,
                         lineWidth: isRecentlySnapped || isSnapAnchor ? 2.0 : 0.5
                     )
             )
@@ -1243,12 +1246,12 @@ private struct CombiFreeSnapWorkspaceView: View {
 
         return RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(
-                isTargeted ? Color.accentColor : Color.orange.opacity(0.85),
+                isTargeted ? AppTheme.accent : Color.orange.opacity(0.85),
                 style: StrokeStyle(lineWidth: isTargeted ? 2.0 : 1.5, dash: [5, 4])
             )
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isTargeted ? Color.accentColor.opacity(0.14) : Color.orange.opacity(0.08))
+                    .fill(isTargeted ? AppTheme.accent.opacity(0.14) : Color.orange.opacity(0.08))
             )
             .overlay {
                 VStack(spacing: 3) {
@@ -1257,7 +1260,7 @@ private struct CombiFreeSnapWorkspaceView: View {
                     Text("拖入补齐")
                         .font(.system(size: 9.5, weight: .medium))
                 }
-                .foregroundStyle(isTargeted ? Color.accentColor : .orange)
+                .foregroundStyle(isTargeted ? AppTheme.accent : .orange)
             }
             .frame(width: side, height: side)
             .scaleEffect(isTargeted ? 1.03 : 1.0)
@@ -1287,8 +1290,8 @@ private struct CombiFreeSnapWorkspaceView: View {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(
                         isSnapAnchor
-                            ? Color.accentColor
-                            : (isHovered ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.14)),
+                            ? AppTheme.accent
+                            : (isHovered ? AppTheme.accent.opacity(0.55) : Color.primary.opacity(0.14)),
                         lineWidth: isSnapAnchor ? 2.0 : (isHovered ? 1.0 : 0.5)
                     )
             )
@@ -1575,7 +1578,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.accentColor, lineWidth: hoveredDropCoord != nil ? 2.2 : 1.5)
+                                .strokeBorder(AppTheme.accent, lineWidth: hoveredDropCoord != nil ? 2.2 : 1.5)
                         )
                         .scaleEffect(hoveredDropCoord != nil ? 0.94 : 1.0)
                         .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
@@ -1670,7 +1673,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(isDropHover ? Color.accentColor : idleStroke, lineWidth: isDropHover ? 2.2 : 0.5)
+                            .strokeBorder(isDropHover ? AppTheme.accent : idleStroke, lineWidth: isDropHover ? 2.2 : 0.5)
                     )
                     .overlay(alignment: .topTrailing) {
                         if isHovered && draggingItemID == nil {
@@ -1724,14 +1727,14 @@ private struct CombiGridTemplateWorkspaceView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
                         isDropHover
-                            ? Color.accentColor.opacity(0.18)
+                            ? AppTheme.accent.opacity(0.18)
                             : (isMissingHint ? Color.orange.opacity(0.12) : idleFill)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(
                                 isDropHover
-                                    ? Color.accentColor
+                                    ? AppTheme.accent
                                     : (isMissingHint ? Color.orange.opacity(0.85) : idleStroke),
                                 style: StrokeStyle(lineWidth: isDropHover ? 2.0 : (isMissingHint ? 1.5 : 0.75), dash: isDropHover || isMissingHint ? [5, 4] : [4, 3])
                             )
@@ -1743,7 +1746,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                             Text(isDropHover ? "松开添加" : (isMissingHint ? "需补齐" : "拖入此处"))
                                 .font(.system(size: 10, weight: isDropHover ? .semibold : .regular))
                         }
-                        .foregroundStyle(isDropHover ? Color.accentColor : (isMissingHint ? Color.orange : idleForeground))
+                        .foregroundStyle(isDropHover ? AppTheme.accent : (isMissingHint ? Color.orange : idleForeground))
                     }
                     .frame(width: side, height: side)
                     .scaleEffect(isDropHover ? 1.03 : 1.0)
@@ -1773,8 +1776,8 @@ private struct CombiGridTemplateWorkspaceView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
                         isPlaced
-                            ? Color.accentColor
-                            : (isHovered ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.14)),
+                            ? AppTheme.accent
+                            : (isHovered ? AppTheme.accent.opacity(0.55) : Color.primary.opacity(0.14)),
                         lineWidth: isPlaced ? 1.5 : (isHovered ? 1.0 : 0.5)
                     )
             )
@@ -1783,7 +1786,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                 if isPlaced {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 14))
-                        .foregroundStyle(Color.accentColor, Color.white)
+                        .foregroundStyle(AppTheme.accent, Color.white)
                         .padding(4)
                 }
             }
@@ -2048,7 +2051,7 @@ private struct CombiBackgroundSwatchPicker: View {
                     ZStack {
                         if isSelected {
                             Circle()
-                                .strokeBorder(Color.accentColor, lineWidth: 1.65)
+                                .strokeBorder(AppTheme.accent, lineWidth: 1.65)
                                 .frame(width: 19, height: 19)
                         } else if isHovered {
                             Circle()
@@ -2193,7 +2196,7 @@ private struct TileSelectionBadge: View {
             Circle()
                 .fill(
                     isSelected
-                        ? Color.accentColor
+                        ? AppTheme.accentFill
                         : Color.black.opacity(isTileHovered ? 0.54 : 0.34)
                 )
             Circle()

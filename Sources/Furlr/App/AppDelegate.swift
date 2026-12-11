@@ -47,6 +47,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        AppTheme.applyAppearance(registry.appearanceMode)
         ProcessInfo.processInfo.disableAutomaticTermination("Furlr menu bar screenshot service")
         ProcessInfo.processInfo.disableSuddenTermination()
 

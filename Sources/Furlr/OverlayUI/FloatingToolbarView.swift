@@ -307,6 +307,7 @@ public struct FloatingToolbarView: View {
         .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
         .fixedSize()
         .animation(.easeOut(duration: 0.14), value: layout)
+        .furlrThemed(registry: registry)
     }
 
     // MARK: - Unified Color (Presets + Free RGB), Stroke Width & Live 12–32px Font Size Popover
@@ -333,7 +334,7 @@ public struct FloatingToolbarView: View {
                 RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
                     .fill(
                         showStylePopover
-                            ? Color.accentColor.opacity(0.16)
+                            ? registry.themePalette.accentColor.opacity(0.16)
                             : (isStyleHovered ? Color.primary.opacity(0.08) : Color.clear)
                     )
             )
@@ -350,6 +351,7 @@ public struct FloatingToolbarView: View {
         )
         .popover(isPresented: $showStylePopover, arrowEdge: .bottom) {
             stylePopoverContent
+                .furlrThemed(registry: registry)
         }
     }
 
@@ -382,7 +384,7 @@ public struct FloatingToolbarView: View {
                                 .overlay(
                                     Circle()
                                         .strokeBorder(
-                                            isSelected ? Color.accentColor : Color.primary.opacity(0.22),
+                                            isSelected ? registry.themePalette.accentColor : Color.primary.opacity(0.22),
                                             lineWidth: isSelected ? 2.0 : 0.75
                                         )
                                 )
@@ -449,16 +451,17 @@ public struct FloatingToolbarView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Capsule()
-                                    .fill(selected ? Color.accentColor : Color.primary)
+                                    .fill(selected ? registry.themePalette.accentColor : Color.primary)
                                     .frame(width: 16, height: preset.lineWidth)
                                 Text(preset.title)
                                     .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? registry.themePalette.accentColor : Color.primary)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(selected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                                    .fill(selected ? registry.themePalette.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
                             )
                         }
                         .buttonStyle(.plain)
@@ -543,13 +546,13 @@ public struct FloatingToolbarView: View {
         } label: {
             Image(systemName: PluggableFeature.backdrop.symbolName)
                 .font(.system(size: AppIconButtonMetrics.symbolSize, weight: .medium))
-                .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                .foregroundStyle(isActive ? registry.themePalette.accentColor : Color.primary)
                 .frame(width: AppIconButtonMetrics.width, height: AppIconButtonMetrics.height)
                 .background(
                     RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
                         .fill(
                             isActive
-                                ? Color.accentColor.opacity(0.16)
+                                ? registry.themePalette.accentColor.opacity(0.16)
                                 : (isBackdropHovered ? Color.primary.opacity(0.08) : Color.clear)
                         )
                 )
@@ -605,11 +608,11 @@ public struct FloatingToolbarView: View {
                                     .frame(width: 44, height: 28)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: selected ? 2 : 0.5)
+                                            .strokeBorder(selected ? registry.themePalette.accentColor : Color.primary.opacity(0.18), lineWidth: selected ? 2 : 0.5)
                                     )
                                 Text(preset.title)
                                     .font(.system(size: 10))
-                                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                                    .foregroundStyle(selected ? registry.themePalette.accentColor : Color.secondary)
                             }
                         }
                         .buttonStyle(.plain)
@@ -620,6 +623,7 @@ public struct FloatingToolbarView: View {
                 }
             }
             .padding(12)
+            .furlrThemed(registry: registry)
         }
     }
 

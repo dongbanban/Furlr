@@ -344,6 +344,11 @@ public final class SelectionView: NSView {
         }
     }
 
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     public override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
@@ -378,7 +383,7 @@ public final class SelectionView: NSView {
         } else if let hovered = hoveredSnapWindow {
             // Subtle magnetic window snap highlight (`plugin.backdrop`)
             context.saveGState()
-            context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            context.setStrokeColor(AppTheme.resolvedAccentCGColor(for: effectiveAppearance))
             context.setLineWidth(2.0)
             context.stroke(hovered.rectInDisplayView.insetBy(dx: 1, dy: 1))
             context.restoreGState()
@@ -393,7 +398,7 @@ public final class SelectionView: NSView {
     private func drawScrollPassThroughBorder(in context: CGContext) {
         guard let rect = selectionRect else { return }
         context.saveGState()
-        context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+        context.setStrokeColor(AppTheme.resolvedAccentCGColor(for: effectiveAppearance))
         context.setLineWidth(2.0)
         context.stroke(rect.insetBy(dx: -1.0, dy: -1.0))
         context.restoreGState()
@@ -416,7 +421,7 @@ public final class SelectionView: NSView {
                     let circleRect = CGRect(x: center.x - 4.0, y: center.y - 4.0, width: 8.0, height: 8.0)
                     context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
                     context.fillEllipse(in: circleRect)
-                    context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+                    context.setStrokeColor(AppTheme.resolvedAccentCGColor(for: effectiveAppearance))
                     context.setLineWidth(1.25)
                     context.strokeEllipse(in: circleRect)
                 }
@@ -484,7 +489,7 @@ public final class SelectionView: NSView {
         context.saveGState()
         let path = CGPath(roundedRect: badgeRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
         context.addPath(path)
-        context.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.86).cgColor)
+        context.setFillColor(AppTheme.resolvedAccentFillCGColor(for: effectiveAppearance, alpha: 0.90))
         context.fillPath()
         context.restoreGState()
 

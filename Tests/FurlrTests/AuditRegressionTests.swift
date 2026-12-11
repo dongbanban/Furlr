@@ -388,11 +388,11 @@ struct AuditRegressionTests {
         #expect(acrossRight.minX == 3210.0) // (1440 + 1920) - 150
     }
 
-    @Test("FeedbackToastHUD computeOrigin centers inside selection anchorRect and falls back to screen bottom")
+    @Test("FeedbackToastHUD computeOrigin centers inside selection anchorRect and docks prominently at top-center")
     @MainActor
     func feedbackToastSelectionAnchorPlacement() {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let toastSize = CGSize(width: 240, height: 36)
+        let toastSize = CGSize(width: 240, height: 48)
         let selection = CGRect(x: 100, y: 400, width: 400, height: 300) // mid = (300, 550)
 
         let anchored = FeedbackToastHUD.computeOrigin(toastSize: toastSize, in: screen, anchorRect: selection)
@@ -405,10 +405,60 @@ struct AuditRegressionTests {
         #expect(edgeAnchored.x >= screen.minX + 12)
         #expect(edgeAnchored.y >= screen.minY + 12)
 
-        // Fallback when anchorRect is nil docks near bottom-center
+        // Fallback when anchorRect is nil docks prominently at top-center below menu bar
         let fallback = FeedbackToastHUD.computeOrigin(toastSize: toastSize, in: screen, anchorRect: nil)
         #expect(abs((fallback.x + toastSize.width / 2) - screen.midX) <= 1)
-        #expect(fallback.y == screen.minY + 64)
+        #expect(fallback.y == screen.maxY - FeedbackToastHUD.topScreenInset - toastSize.height)
+    }
+
+    @Test("FeedbackToastTone infers success, info, warning, and error cleanly from symbol and message")
+    func feedbackToastToneInference() {
+        #expect(FeedbackToastTone.infer(symbol: "checkmark.circle.fill", message: "已复制到剪贴板") == .success)
+        #expect(FeedbackToastTone.infer(symbol: "checkmark.circle.fill", message: "已保存 PNG 文件") == .success)
+        #expect(FeedbackToastTone.infer(symbol: "tablecells", message: "已提取 3×4 表格并复制") == .success)
+        #expect(FeedbackToastTone.infer(symbol: "eye.slash", message: "正在扫描选区内的敏感信息…") == .info)
+        #expect(FeedbackToastTone.infer(symbol: "info.circle.fill", message: "未在选区内识别到敏感信息") == .info)
+        #expect(FeedbackToastTone.infer(symbol: "doc.on.clipboard", message: "剪贴板中没有可用图片") == .info)
+        #expect(FeedbackToastTone.infer(symbol: "exclamationmark.triangle", message: "快捷键 ⌃Z 与已有热键冲突") == .warning)
+        #expect(FeedbackToastTone.infer(symbol: "exclamationmark.circle", message: "未识别到主体") == .warning)
+        #expect(FeedbackToastTone.infer(symbol: "exclamationmark.triangle", message: "识别失败：超时") == .error)
+    }
+
+    @Test("FeedbackToastHUD sizes tightly for short messages, caps long messages, and cleans up on dismiss")
+    @MainActor
+    func feedbackToastLayoutAndSizing() throws {
+        _ = NSApplication.shared
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let hud = FeedbackToastHUD()
+        defer { hud.dismissImmediately() }
+
+        hud.show(message: "已复制到剪贴板", onScreen: screen)
+        let shortFrame = try #require(hud.activePanelFrame)
+        // Compact capsule (~170-260pt) + 56pt horizontal shadow inset -> well below 400pt
+        #expect(shortFrame.width >= 200 && shortFrame.width <= 380)
+        #expect(shortFrame.height >= 90 && shortFrame.height <= 130)
+
+        hud.show(
+            message: "已识别 128 字并复制",
+            symbol: "doc.text.viewfinder",
+            onScreen: screen,
+            actionTitle: "查看全文",
+            onAction: {}
+        )
+        let actionFrame = try #require(hud.activePanelFrame)
+        #expect(actionFrame.width > shortFrame.width)
+
+        hud.show(
+            message: "这是一条非常长的错误提示信息用于验证顶部灵动悬浮胶囊在超长文本下会自动换行并严格限制最大宽度不会撑破屏幕边界",
+            symbol: "exclamationmark.triangle",
+            onScreen: screen
+        )
+        let longFrame = try #require(hud.activePanelFrame)
+        // 520pt max capsule width + 56pt horizontal shadow inset = 576pt upper bound
+        #expect(longFrame.width <= 584)
+
+        hud.dismissImmediately()
+        #expect(hud.activePanelFrame == nil)
     }
 
     @Test("Counter hover shows openHand/pointingHand cursors, clicking top-right close deletes & renumbers, and Undo restores")

@@ -24,6 +24,8 @@ public final class FeatureRegistry {
         static let mosaicStyle = "furlr.mosaicStyle.v1"
         static let backdropPreset = "furlr.backdropPreset.v1"
         static let autoHideWorkbenchOnCapture = "furlr.autoHideWorkbenchOnCapture.v1"
+        static let themePalette = "furlr.themePalette.v1"
+        static let appearanceMode = "furlr.appearanceMode.v1"
     }
 
     private let defaults: UserDefaults
@@ -146,6 +148,28 @@ public final class FeatureRegistry {
         }
     }
 
+    public var themePalette: AppThemePalette {
+        didSet {
+            guard themePalette != oldValue else { return }
+            defaults.set(themePalette.rawValue, forKey: StorageKey.themePalette)
+            if self === FeatureRegistry.shared {
+                AppTheme.notifyPaletteChanged()
+            }
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var appearanceMode: AppAppearanceMode {
+        didSet {
+            guard appearanceMode != oldValue else { return }
+            defaults.set(appearanceMode.rawValue, forKey: StorageKey.appearanceMode)
+            if self === FeatureRegistry.shared {
+                AppTheme.applyAppearance(appearanceMode)
+            }
+            notifyFeaturesChanged()
+        }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
@@ -223,6 +247,20 @@ public final class FeatureRegistry {
             self.autoHideWorkbenchOnCapture = defaults.bool(forKey: StorageKey.autoHideWorkbenchOnCapture)
         } else {
             self.autoHideWorkbenchOnCapture = true
+        }
+
+        if let rawTheme = defaults.string(forKey: StorageKey.themePalette),
+           let palette = AppThemePalette(rawValue: rawTheme) {
+            self.themePalette = palette
+        } else {
+            self.themePalette = .royalAmethyst
+        }
+
+        if let rawAppearance = defaults.string(forKey: StorageKey.appearanceMode),
+           let mode = AppAppearanceMode(rawValue: rawAppearance) {
+            self.appearanceMode = mode
+        } else {
+            self.appearanceMode = .system
         }
     }
 

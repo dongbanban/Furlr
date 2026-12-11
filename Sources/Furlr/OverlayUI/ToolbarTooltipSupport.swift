@@ -119,6 +119,7 @@ public struct ToolbarTooltipBubbleView: View {
         )
         .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 2)
         .fixedSize()
+        .furlrThemed()
     }
 }
 
@@ -391,7 +392,7 @@ private struct HoverSaveFormatMenuContentView: View {
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isHovered ? Color.accentColor : Color.primary.opacity(0.06))
+                                .fill(isHovered ? AppTheme.accentFill : Color.primary.opacity(0.06))
                         )
                 }
                 .buttonStyle(.plain)
@@ -420,6 +421,7 @@ private struct HoverSaveFormatMenuContentView: View {
                 onHoverMenu(inside)
             }
         )
+        .furlrThemed()
     }
 }
 
@@ -833,7 +835,7 @@ public struct UniformIconButton: View {
         guard isHovered, !isDisabled else { return .clear }
         switch tone {
         case .accentProminent:
-            return Color.accentColor.opacity(0.45)
+            return AppTheme.accentGlow.opacity(0.45)
         case .destructiveProminent:
             return Color.red.opacity(0.42)
         case .standard, .destructive:
@@ -851,27 +853,30 @@ public struct UniformIconButton: View {
         case .destructive:
             return isHovered ? Color.red : Color.primary
         case .standard:
-            return isSelected ? Color.accentColor : Color.primary
+            return isSelected ? AppTheme.accent : Color.primary
         }
     }
 
     private var backgroundColor: Color {
         switch tone {
         case .accentProminent:
-            return isDisabled ? Color.primary.opacity(0.07) : Color.accentColor
+            return isDisabled ? Color.primary.opacity(0.07) : AppTheme.accentFill
         case .destructiveProminent:
             return isDisabled ? Color.primary.opacity(0.07) : Color.red
         case .destructive:
             return isHovered && !isDisabled ? Color.red.opacity(0.15) : Color.clear
         case .standard:
             if isSelected {
-                return Color.accentColor.opacity(isHovered && !isDisabled ? 0.24 : 0.16)
+                return AppTheme.accent.opacity(isHovered && !isDisabled ? 0.24 : 0.16)
             }
             return isHovered && !isDisabled ? Color.primary.opacity(0.13) : Color.clear
         }
     }
 
     private var borderColor: Color {
+        if tone == .standard, isSelected, !isDisabled {
+            return AppTheme.accent.opacity(isHovered ? 0.42 : 0.24)
+        }
         guard isHovered, !isDisabled else { return .clear }
         switch tone {
         case .accentProminent, .destructiveProminent:

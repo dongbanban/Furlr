@@ -72,7 +72,7 @@ public struct ScrollCaptureHUDView: View {
             HStack(spacing: 6) {
                 Image(systemName: PluggableFeature.scrollCapture.symbolName)
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(AppTheme.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("手动纵向长截屏")
                         .font(.system(size: 12, weight: .semibold))
@@ -172,6 +172,7 @@ public struct ScrollCaptureHUDView: View {
                 .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
         )
         .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 4)
+        .furlrThemed()
     }
 }
 

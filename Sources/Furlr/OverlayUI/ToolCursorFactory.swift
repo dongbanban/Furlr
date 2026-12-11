@@ -8,6 +8,11 @@ public enum ToolCursorFactory {
     private static var mosaicCursorCache: NSCursor?
     private static var counterCursorCache: NSCursor?
 
+    /// Clears theme-tinted cursor caches when the active palette or appearance changes.
+    public static func invalidateThemeCaches() {
+        counterCursorCache = nil
+    }
+
     public static func cursor(for tool: ActiveTool) -> NSCursor {
         switch tool {
         case .pointer:
@@ -132,7 +137,7 @@ public enum ToolCursorFactory {
             ctx.strokePath()
 
             let circle = CGRect(x: 11, y: 2, width: 11, height: 11)
-            ctx.setFillColor(NSColor.controlAccentColor.cgColor)
+            ctx.setFillColor(AppTheme.resolvedAccentFillCGColor())
             ctx.fillEllipse(in: circle)
             ctx.setStrokeColor(NSColor.white.cgColor)
             ctx.setLineWidth(1.1)

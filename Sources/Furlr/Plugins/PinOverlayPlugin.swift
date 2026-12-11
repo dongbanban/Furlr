@@ -427,6 +427,7 @@ private final class PinContainerView: NSView {
     private let canSendToWorkbench: Bool
     private let canOpenInEditor: Bool
     private let headerEffectView = NSVisualEffectView()
+    private let headerHairline = NSView()
     private let dragHintLabel = NSTextField(labelWithString: "拖动 · 滚轮透明 · ⌥滚轮缩放 · Esc 关")
     private let opacityLabel = NSTextField(labelWithString: "")
     private let copyButton = NSButton()
@@ -498,11 +499,11 @@ private final class PinContainerView: NSView {
         headerEffectView.state = .active
 
         // Bottom hairline divider
-        let hairline = NSView(frame: CGRect(x: 0, y: 0, width: bounds.width, height: 0.5))
-        hairline.autoresizingMask = [.width, .maxYMargin]
-        hairline.wantsLayer = true
-        hairline.layer?.backgroundColor = NSColor.separatorColor.cgColor
-        headerEffectView.addSubview(hairline)
+        headerHairline.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 0.5)
+        headerHairline.autoresizingMask = [.width, .maxYMargin]
+        headerHairline.wantsLayer = true
+        headerHairline.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        headerEffectView.addSubview(headerHairline)
 
         // Grab handle icon (SF Symbol `line.3.horizontal`)
         let grabIcon = NSImageView()
@@ -567,6 +568,14 @@ private final class PinContainerView: NSView {
         button.target = self
         button.action = action
         button.translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            self.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
+            self.headerHairline.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        }
     }
 
     func updateOpacityPercent(_ percent: Int) {

@@ -417,10 +417,13 @@ public enum CompositeRenderer {
     }
 
     /// Draws selection bounding box and control handles for the active item in live canvas UI.
+    @MainActor
     public static func drawSelectionHandles(for item: AnnotationItem, in context: CGContext) {
         context.saveGState()
         defer { context.restoreGState() }
 
+        let accentCG = AppTheme.resolvedAccentCGColor()
+        let accentSoftCG = AppTheme.resolvedAccentCGColor(alpha: 0.85)
         let box = item.boundingRect
         if case .arrow = item.kind {
             // Arrow displays start/end handles only
@@ -431,11 +434,11 @@ public enum CompositeRenderer {
                 width: (radius + 2.5) * 2,
                 height: (radius + 2.5) * 2
             )
-            context.setStrokeColor(NSColor.controlAccentColor.withAlphaComponent(0.85).cgColor)
+            context.setStrokeColor(accentSoftCG)
             context.setLineWidth(1.5)
             context.strokeEllipse(in: ringRect)
         } else {
-            context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            context.setStrokeColor(accentCG)
             context.setLineWidth(1.0)
             context.setLineDash(phase: 0, lengths: [4, 3])
             context.stroke(box.insetBy(dx: -2, dy: -2))
@@ -446,7 +449,7 @@ public enum CompositeRenderer {
             let dot = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
             context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
             context.fillEllipse(in: dot)
-            context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            context.setStrokeColor(accentCG)
             context.setLineWidth(1.4)
             context.strokeEllipse(in: dot)
         }

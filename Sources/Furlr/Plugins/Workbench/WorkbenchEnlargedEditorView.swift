@@ -300,6 +300,8 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
         annotationCanvas.highlightMode = registry.highlightMode
         annotationCanvas.mosaicPixelScale = registry.mosaicPixelScale
         annotationCanvas.mosaicStyle = registry.mosaicStyle
+        annotationCanvas.needsDisplay = true
+        documentView.needsDisplay = true
         refreshToolbar()
     }
 

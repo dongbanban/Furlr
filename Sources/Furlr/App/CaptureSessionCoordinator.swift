@@ -499,6 +499,8 @@ public final class CaptureSessionCoordinator {
             if !registry.isEnabled(.backdrop) {
                 window.selectionView.snapWindowCandidates = []
             }
+            window.selectionView.needsDisplay = true
+            window.annotationCanvas.needsDisplay = true
         }
         syncStyleToOverlays()
         refreshActiveToolbar()

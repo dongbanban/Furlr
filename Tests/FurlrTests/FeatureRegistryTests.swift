@@ -155,4 +155,41 @@ struct FeatureRegistryTests {
         manager.setSuspended(false, reason: .settingsWindowActive)
         #expect(manager.suspendReasons.isEmpty)
     }
+
+    @Test("Noble theme palette defaults to Royal Amethyst, persists Light/Dark preference, and calibrates tones per appearance")
+    func nobleThemeAndAppearancePersistence() {
+        let suiteName = "com.furlr.theme.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let writer = FeatureRegistry(defaults: defaults)
+        #expect(writer.themePalette == .royalAmethyst)
+        #expect(writer.appearanceMode == .system)
+
+        writer.themePalette = .champagneGold
+        writer.appearanceMode = .dark
+
+        let reader = FeatureRegistry(defaults: defaults)
+        #expect(reader.themePalette == .champagneGold)
+        #expect(reader.appearanceMode == .dark)
+
+        // Every noble palette must provide distinct light/dark calibrated foreground tones
+        // where dark-mode foreground accents have higher luminance than light-mode foreground accents.
+        for palette in AppThemePalette.allCases {
+            let light = palette.lightTones.accent
+            let dark = palette.darkTones.accent
+            let lightLuma = 0.2126 * light.r + 0.7152 * light.g + 0.0722 * light.b
+            let darkLuma = 0.2126 * dark.r + 0.7152 * dark.g + 0.0722 * dark.b
+            #expect(darkLuma > lightLuma)
+            #expect(light != dark)
+        }
+
+        // Appearance modes map cleanly to AppKit NSAppearance & SwiftUI ColorScheme
+        #expect(AppAppearanceMode.system.nsAppearance == nil)
+        #expect(AppAppearanceMode.system.swiftUIColorScheme == nil)
+        #expect(AppAppearanceMode.light.nsAppearance?.name == .aqua)
+        #expect(AppAppearanceMode.light.swiftUIColorScheme == .light)
+        #expect(AppAppearanceMode.dark.nsAppearance?.name == .darkAqua)
+        #expect(AppAppearanceMode.dark.swiftUIColorScheme == .dark)
+    }
 }
