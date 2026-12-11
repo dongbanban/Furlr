@@ -494,7 +494,7 @@ private final class LivePinContainerView: NSView {
         headerEffectView.addSubview(statusDotView)
 
         titleLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.textColor = AppTheme.textSecondaryNSColor
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.frame = CGRect(
             x: 22,
@@ -506,7 +506,7 @@ private final class LivePinContainerView: NSView {
         headerEffectView.addSubview(titleLabel)
 
         opacityLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        opacityLabel.textColor = .tertiaryLabelColor
+        opacityLabel.textColor = AppTheme.textTertiaryNSColor
         opacityLabel.alignment = .right
         opacityLabel.frame = CGRect(x: bounds.width - 104, y: (headerHeight - 14) / 2.0, width: 34, height: 14)
         opacityLabel.autoresizingMask = [.minXMargin]
@@ -535,7 +535,7 @@ private final class LivePinContainerView: NSView {
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
-        button.contentTintColor = .secondaryLabelColor
+        button.contentTintColor = AppTheme.textSecondaryNSColor
         button.toolTip = tooltip
         button.target = self
         button.action = action

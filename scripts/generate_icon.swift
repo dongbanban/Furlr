@@ -6,9 +6,9 @@ import QuartzCore
 
 /// Generates the Furlr macOS app icon (`AppIcon.icns`) following macOS HIG:
 /// - 1024x1024 transparent canvas with authentic `CALayer.cornerCurve = .continuous` 824x824 squircle
-/// - Deep satin obsidian-plum surface echoing Furlr's dimmed screen-freeze capture overlay
-/// - Concentric pearlescent viewfinder corner brackets echoing Furlr's menu bar `viewfinder` identity
-/// - Luminous Royal Amethyst Liquid Glass capture frame with optical shutter ring + clean unfurling scroll cascade
+/// - Deep satin graphite-slate surface echoing Furlr's dimmed screen-freeze capture overlay
+/// - Concentric crisp white viewfinder corner brackets echoing Furlr's menu bar `viewfinder` identity
+/// - Clean macOS System Blue (`#007AFF`) capture frame with optical shutter ring + unfurling scroll cascade
 ///
 /// Usage:
 ///   swiftc -module-cache-path /tmp/cmc scripts/generate_icon.swift -o /tmp/generate_icon
@@ -168,30 +168,30 @@ func renderMasterIcon() -> CGImage {
         mask: tileMask,
         offset: CGSize(width: 0, height: -14),
         blur: 24,
-        color: CGColor(red: 0.04, green: 0.01, blue: 0.12, alpha: 0.32)
+        color: CGColor(red: 0.01, green: 0.04, blue: 0.11, alpha: 0.30)
     )
     ctx.draw(dropShadow, in: full)
 
-    // 2. Interior surface (deep velvet obsidian-plum)
+    // 2. Interior surface (deep satin graphite-slate)
     let inner = makeContext(width: masterSize, height: masterSize)
     drawLinearGradient(
         inner,
         colors: [
-            CGColor(red: 0.184, green: 0.141, blue: 0.278, alpha: 1.0), // #2F2447
-            CGColor(red: 0.106, green: 0.082, blue: 0.169, alpha: 1.0), // #1B152B
-            CGColor(red: 0.063, green: 0.047, blue: 0.106, alpha: 1.0)  // #100C1B
+            CGColor(red: 0.114, green: 0.153, blue: 0.212, alpha: 1.0), // #1D2736
+            CGColor(red: 0.071, green: 0.098, blue: 0.141, alpha: 1.0), // #121924
+            CGColor(red: 0.043, green: 0.063, blue: 0.094, alpha: 1.0)  // #0B1018
         ],
         locations: [0.0, 0.54, 1.0],
         start: CGPoint(x: 420, y: 924),
         end: CGPoint(x: 604, y: 100)
     )
-    // Ambient Royal Amethyst luminance radiating softly behind the active capture frame
+    // Subtle ambient macOS System Blue illumination behind the capture frame
     drawRadialGradient(
         inner,
         colors: [
-            CGColor(red: 0.64, green: 0.44, blue: 1.00, alpha: 0.36),
-            CGColor(red: 0.46, green: 0.27, blue: 0.90, alpha: 0.14),
-            CGColor(red: 0.46, green: 0.27, blue: 0.90, alpha: 0.0)
+            CGColor(red: 0.04, green: 0.52, blue: 1.00, alpha: 0.24),
+            CGColor(red: 0.00, green: 0.44, blue: 0.94, alpha: 0.09),
+            CGColor(red: 0.00, green: 0.44, blue: 0.94, alpha: 0.0)
         ],
         locations: [0.0, 0.46, 1.0],
         center: CGPoint(x: 512, y: 536),
@@ -205,8 +205,8 @@ func renderMasterIcon() -> CGImage {
         armLength: 136,
         cornerRadius: 56,
         lineWidth: 42,
-        color: CGColor(red: 0.992, green: 0.986, blue: 1.0, alpha: 0.98),
-        shadowColor: CGColor(red: 0.04, green: 0.01, blue: 0.12, alpha: 0.42)
+        color: CGColor(red: 0.985, green: 0.992, blue: 1.0, alpha: 0.98),
+        shadowColor: CGColor(red: 0.01, green: 0.04, blue: 0.10, alpha: 0.40)
     )
 
     // 4. Clean non-overlapping Unfurling Scroll Cascade ("Furlr")
@@ -226,8 +226,8 @@ func renderMasterIcon() -> CGImage {
     drawLinearGradient(
         s2Ctx,
         colors: [
-            CGColor(red: 0.56, green: 0.38, blue: 0.96, alpha: 0.30),
-            CGColor(red: 0.74, green: 0.58, blue: 1.00, alpha: 0.22)
+            CGColor(red: 0.14, green: 0.56, blue: 1.00, alpha: 0.26),
+            CGColor(red: 0.36, green: 0.72, blue: 1.00, alpha: 0.18)
         ],
         locations: [0.0, 1.0],
         start: CGPoint(x: 512, y: scroll2Rect.maxY),
@@ -236,9 +236,9 @@ func renderMasterIcon() -> CGImage {
     drawCleanInnerRim(
         s2Ctx, size: masterSize, rect: scroll2Rect, cornerRadius: 28, insetWidth: 2.5,
         colors: [
-            CGColor(red: 0.88, green: 0.80, blue: 1.0, alpha: 0.12),
-            CGColor(red: 0.88, green: 0.80, blue: 1.0, alpha: 0.20),
-            CGColor(red: 0.88, green: 0.80, blue: 1.0, alpha: 0.30)
+            CGColor(red: 0.84, green: 0.93, blue: 1.0, alpha: 0.12),
+            CGColor(red: 0.84, green: 0.93, blue: 1.0, alpha: 0.20),
+            CGColor(red: 0.84, green: 0.93, blue: 1.0, alpha: 0.30)
         ]
     )
     s2Ctx.restoreGState()
@@ -256,7 +256,7 @@ func renderMasterIcon() -> CGImage {
         mask: scroll1Mask,
         offset: CGSize(width: 0, height: -8),
         blur: 16,
-        color: CGColor(red: 0.08, green: 0.02, blue: 0.24, alpha: 0.34)
+        color: CGColor(red: 0.01, green: 0.06, blue: 0.18, alpha: 0.34)
     )
     inner.draw(s1Shadow, in: full)
 
@@ -266,8 +266,8 @@ func renderMasterIcon() -> CGImage {
     drawLinearGradient(
         s1Ctx,
         colors: [
-            CGColor(red: 0.52, green: 0.34, blue: 0.94, alpha: 0.54),
-            CGColor(red: 0.74, green: 0.56, blue: 1.00, alpha: 0.46)
+            CGColor(red: 0.06, green: 0.50, blue: 0.98, alpha: 0.50),
+            CGColor(red: 0.28, green: 0.68, blue: 1.00, alpha: 0.42)
         ],
         locations: [0.0, 1.0],
         start: CGPoint(x: 512, y: scroll1Rect.maxY),
@@ -276,9 +276,9 @@ func renderMasterIcon() -> CGImage {
     drawCleanInnerRim(
         s1Ctx, size: masterSize, rect: scroll1Rect, cornerRadius: 34, insetWidth: 3.0,
         colors: [
-            CGColor(red: 0.91, green: 0.84, blue: 1.0, alpha: 0.16),
-            CGColor(red: 0.91, green: 0.84, blue: 1.0, alpha: 0.34),
-            CGColor(red: 0.91, green: 0.84, blue: 1.0, alpha: 0.50)
+            CGColor(red: 0.86, green: 0.94, blue: 1.0, alpha: 0.16),
+            CGColor(red: 0.86, green: 0.94, blue: 1.0, alpha: 0.32),
+            CGColor(red: 0.86, green: 0.94, blue: 1.0, alpha: 0.48)
         ]
     )
     s1Ctx.restoreGState()
@@ -290,13 +290,13 @@ func renderMasterIcon() -> CGImage {
     s1Ctx.restoreGState()
     inner.draw(s1Ctx.makeImage()!, in: full)
 
-    // Layer 4c: Primary Luminous Royal Amethyst Liquid Glass Capture Frame
+    // Layer 4c: Primary macOS System Blue Capture Frame
     let mainShadow = renderMaskedShadow(
         size: masterSize,
         mask: mainMask,
         offset: CGSize(width: 0, height: -14),
         blur: 28,
-        color: CGColor(red: 0.30, green: 0.12, blue: 0.78, alpha: 0.52)
+        color: CGColor(red: 0.00, green: 0.26, blue: 0.68, alpha: 0.46)
     )
     inner.draw(mainShadow, in: full)
 
@@ -304,9 +304,9 @@ func renderMasterIcon() -> CGImage {
     drawLinearGradient(
         cardCtx,
         colors: [
-            CGColor(red: 0.725, green: 0.565, blue: 1.000, alpha: 1.0), // #B990FF
-            CGColor(red: 0.447, green: 0.286, blue: 0.855, alpha: 1.0), // #7249DA
-            CGColor(red: 0.302, green: 0.161, blue: 0.659, alpha: 1.0)  // #4D29A8
+            CGColor(red: 0.220, green: 0.631, blue: 1.000, alpha: 1.0), // #38A1FF
+            CGColor(red: 0.000, green: 0.478, blue: 1.000, alpha: 1.0), // #007AFF (macOS System Blue)
+            CGColor(red: 0.000, green: 0.333, blue: 0.800, alpha: 1.0)  // #0055CC
         ],
         locations: [0.0, 0.55, 1.0],
         start: CGPoint(x: mainRect.midX - 60, y: mainRect.maxY),
@@ -315,8 +315,8 @@ func renderMasterIcon() -> CGImage {
     drawRadialGradient(
         cardCtx,
         colors: [
-            CGColor(red: 1.0, green: 0.97, blue: 1.0, alpha: 0.36),
-            CGColor(red: 1.0, green: 0.97, blue: 1.0, alpha: 0.0)
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.26),
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.0)
         ],
         locations: [0.0, 1.0],
         center: CGPoint(x: mainRect.minX + 95, y: mainRect.maxY - 20),
@@ -325,9 +325,9 @@ func renderMasterIcon() -> CGImage {
     drawCleanInnerRim(
         cardCtx, size: masterSize, rect: mainRect, cornerRadius: 44, insetWidth: 3.5,
         colors: [
-            CGColor(red: 1.0, green: 0.99, blue: 1.0, alpha: 0.64),
-            CGColor(red: 1.0, green: 0.99, blue: 1.0, alpha: 0.18),
-            CGColor(red: 0.86, green: 0.78, blue: 1.0, alpha: 0.38)
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.58),
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16),
+            CGColor(red: 0.76, green: 0.90, blue: 1.0, alpha: 0.36)
         ]
     )
     inner.saveGState()
@@ -338,30 +338,30 @@ func renderMasterIcon() -> CGImage {
     // 5. Crisp Optical Shutter / Focus Aperture Emblem inside the capture frame
     let c = CGPoint(x: mainRect.midX, y: mainRect.midY)
     inner.saveGState()
-    inner.setFillColor(CGColor(red: 1.0, green: 0.98, blue: 1.0, alpha: 0.20))
+    inner.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.18))
     inner.fillEllipse(in: CGRect(x: c.x - 62, y: c.y - 62, width: 124, height: 124))
 
     inner.setShadow(
         offset: CGSize(width: 0, height: -4),
         blur: 10,
-        color: CGColor(red: 0.16, green: 0.05, blue: 0.44, alpha: 0.38)
+        color: CGColor(red: 0.00, green: 0.18, blue: 0.48, alpha: 0.36)
     )
-    inner.setStrokeColor(CGColor(red: 1.0, green: 0.99, blue: 1.0, alpha: 0.98))
+    inner.setStrokeColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98))
     inner.setLineWidth(20)
     inner.addEllipse(in: CGRect(x: c.x - 64, y: c.y - 64, width: 128, height: 128))
     inner.strokePath()
 
-    inner.setFillColor(CGColor(red: 1.0, green: 0.99, blue: 1.0, alpha: 0.98))
+    inner.setFillColor(CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.98))
     inner.fillEllipse(in: CGRect(x: c.x - 24, y: c.y - 24, width: 48, height: 48))
     inner.restoreGState()
 
-    // 6. Clean specular Liquid Glass inner rim on outer Apple squircle (clipped strictly by tileMask)
+    // 6. Subtle specular inner rim on outer Apple squircle (clipped strictly by tileMask)
     drawCleanInnerRim(
         inner, size: masterSize, rect: tileRect, cornerRadius: tileRadius, insetWidth: 4.0,
         colors: [
-            CGColor(red: 1.0, green: 0.98, blue: 1.0, alpha: 0.36),
-            CGColor(red: 1.0, green: 0.98, blue: 1.0, alpha: 0.08),
-            CGColor(red: 0.74, green: 0.58, blue: 1.0, alpha: 0.28)
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.30),
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.07),
+            CGColor(red: 0.48, green: 0.76, blue: 1.0, alpha: 0.22)
         ]
     )
 

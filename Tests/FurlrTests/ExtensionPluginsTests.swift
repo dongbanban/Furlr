@@ -7,7 +7,7 @@ import Foundation
 import Testing
 @testable import FurlrCore
 
-@Suite("M5 Extension Plugins (OCR/QR, SmartRedact, Inspector, Backdrop, Pin)")
+@Suite("M5 Extension Plugins (OCR/QR, SmartRedact, Inspector, Pin)")
 struct ExtensionPluginsTests {
     private func renderTextCard(lines: [String], width: Int = 720, height: Int = 260, fontSize: CGFloat = 34) throws -> CGImage {
         let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -142,24 +142,6 @@ struct ExtensionPluginsTests {
         let edges = engine.measureEdges(pixelX: 100, pixelY: 100)
         #expect(edges.horizontalSpanPixels == 100)
         #expect(edges.verticalSpanPixels == 60)
-    }
-
-    @Test("BackdropPlugin magnetic hit-test and restrained rounded backdrop composition")
-    func backdropHitTestAndComposition() throws {
-        let winA = SnapWindowCandidate(windowID: 101, rectInDisplayView: CGRect(x: 50, y: 50, width: 400, height: 300), title: "Editor")
-        let winB = SnapWindowCandidate(windowID: 102, rectInDisplayView: CGRect(x: 500, y: 100, width: 300, height: 240), title: "Terminal")
-
-        #expect(BackdropPlugin.hitTestWindow(at: CGPoint(x: 120, y: 120), candidates: [winA, winB])?.windowID == 101)
-        #expect(BackdropPlugin.hitTestWindow(at: CGPoint(x: 600, y: 200), candidates: [winA, winB])?.windowID == 102)
-        #expect(BackdropPlugin.hitTestWindow(at: CGPoint(x: 10, y: 10), candidates: [winA, winB]) == nil)
-
-        let card = try renderTextCard(lines: ["Backdrop"], width: 200, height: 100)
-        let framed = try #require(
-            BackdropPlugin.composeBackdrop(around: card, preset: .studioMist, paddingPoints: 20, cornerRadiusPoints: 12, scaleFactor: 2.0)
-        )
-        // 20pt padding at 2x = 40px per side -> +80px width & height
-        #expect(framed.width == 280)
-        #expect(framed.height == 180)
     }
 
     @Test("PinOverlayWindow clamps opacity cleanly between 0.15 and 1.0")

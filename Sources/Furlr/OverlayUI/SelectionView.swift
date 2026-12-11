@@ -59,24 +59,6 @@ public final class SelectionView: NSView {
 
     public private(set) var inspectorSnapshot: PixelInspectorSnapshot?
 
-    /// Optional magnetic snap window candidates (empty when `plugin.backdrop` is off).
-    public var snapWindowCandidates: [SnapWindowCandidate] = [] {
-        didSet {
-            if snapWindowCandidates.isEmpty {
-                hoveredSnapWindow = nil
-            }
-            needsDisplay = true
-        }
-    }
-
-    public private(set) var hoveredSnapWindow: SnapWindowCandidate?
-    public private(set) var snappedWindowID: CGWindowID?
-
-    /// Optional active backdrop label displayed subtly near selection chrome when `plugin.backdrop` is on.
-    public var activeBackdropTitle: String? {
-        didSet { needsDisplay = true }
-    }
-
     public var onSelectionBegan: (() -> Void)?
     public var onSelectionChanged: ((CGRect?) -> Void)?
     public var onSelectionCommitted: ((CGRect) -> Void)?
@@ -318,17 +300,6 @@ public final class SelectionView: NSView {
             )
             needsDisplay = true
         }
-
-        if selectionRect == nil, !snapWindowCandidates.isEmpty {
-            let hit = BackdropPlugin.hitTestWindow(at: point, candidates: snapWindowCandidates)
-            if hit != hoveredSnapWindow {
-                hoveredSnapWindow = hit
-                needsDisplay = true
-            }
-        } else if hoveredSnapWindow != nil {
-            hoveredSnapWindow = nil
-            needsDisplay = true
-        }
     }
 
     public override func resetCursorRects() {
@@ -380,13 +351,6 @@ public final class SelectionView: NSView {
         // 3. Selection border, 8 control handles, and live dimension badge
         if let rect = selectionRect, rect.width >= 1, rect.height >= 1 {
             drawSelectionChrome(rect, in: context)
-        } else if let hovered = hoveredSnapWindow {
-            // Subtle magnetic window snap highlight (`plugin.backdrop`)
-            context.saveGState()
-            context.setStrokeColor(AppTheme.resolvedAccentCGColor(for: effectiveAppearance))
-            context.setLineWidth(2.0)
-            context.stroke(hovered.rectInDisplayView.insetBy(dx: 1, dy: 1))
-            context.restoreGState()
         }
 
         // 4. Optional pixel inspector loupe & smart spacing ruler (`plugin.inspector`)
@@ -433,9 +397,6 @@ public final class SelectionView: NSView {
         if isSelectionDragUnlocked, activeTool == .pointer, !hasAnnotations, !isCreatingSelection {
             drawDragUnlockedHintBadge(for: rect, in: context)
         }
-        if let backdropTitle = activeBackdropTitle {
-            drawBackdropBadge(title: "衬底 · \(backdropTitle)", for: rect, in: context)
-        }
     }
 
     private func drawDragUnlockedHintBadge(for rect: CGRect, in context: CGContext) {
@@ -469,32 +430,6 @@ public final class SelectionView: NSView {
                 width: textSize.width,
                 height: textSize.height
             ),
-            withAttributes: attributes
-        )
-    }
-
-    private func drawBackdropBadge(title: String, for rect: CGRect, in context: CGContext) {
-        let label = title as NSString
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let textSize = label.size(withAttributes: attributes)
-        let badgeSize = CGSize(width: ceil(textSize.width) + 12, height: ceil(textSize.height) + 6)
-        let x = min(max(bounds.minX + 8, rect.maxX - badgeSize.width), bounds.maxX - badgeSize.width - 8)
-        let aboveY = rect.maxY + 8
-        let y = (aboveY + badgeSize.height <= bounds.maxY - 8) ? aboveY : max(bounds.minY + 8, rect.maxY - badgeSize.height - 8)
-        let badgeRect = CGRect(x: x.rounded(), y: y.rounded(), width: badgeSize.width, height: badgeSize.height)
-
-        context.saveGState()
-        let path = CGPath(roundedRect: badgeRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        context.addPath(path)
-        context.setFillColor(AppTheme.resolvedAccentFillCGColor(for: effectiveAppearance, alpha: 0.90))
-        context.fillPath()
-        context.restoreGState()
-
-        label.draw(
-            in: CGRect(x: badgeRect.minX + 6, y: badgeRect.minY + (badgeRect.height - textSize.height) / 2, width: textSize.width, height: textSize.height),
             withAttributes: attributes
         )
     }
@@ -578,7 +513,6 @@ public final class SelectionView: NSView {
             if !hasAnnotations, let handle = SelectionGeometry.hitTest(point: point, in: existing) {
                 if handle == .body {
                     if isSelectionDragUnlocked {
-                        snappedWindowID = nil
                         dragMode = .adjusting(handle: .body, initialRect: existing, origin: point)
                         NSCursor.closedHand.set()
                     }
@@ -586,7 +520,6 @@ public final class SelectionView: NSView {
                     return
                 } else {
                     invalidateSelectionDragHover()
-                    snappedWindowID = nil
                     dragMode = .adjusting(handle: handle, initialRect: existing, origin: point)
                     return
                 }
@@ -600,7 +533,6 @@ public final class SelectionView: NSView {
 
         invalidateSelectionDragHover()
         onSelectionBegan?()
-        snappedWindowID = nil
         dragMode = .creating(origin: point)
         selectionRect = CGRect(origin: point, size: .zero)
     }
@@ -664,14 +596,6 @@ public final class SelectionView: NSView {
         guard let rect = selectionRect,
               rect.width >= SelectionGeometry.minimumSelectionSide,
               rect.height >= SelectionGeometry.minimumSelectionSide else {
-            // Single click on a magnetically hovered window snaps directly to that window (`plugin.backdrop`)
-            if let hovered = hoveredSnapWindow {
-                snappedWindowID = hovered.windowID
-                selectionRect = hovered.rectInDisplayView
-                hoveredSnapWindow = nil
-                onSelectionCommitted?(hovered.rectInDisplayView)
-                return
-            }
             selectionRect = nil
             return
         }
@@ -724,7 +648,6 @@ public final class SelectionView: NSView {
                 default: break
                 }
                 if let delta {
-                    snappedWindowID = nil
                     selectionRect = SelectionGeometry.updatedRect(
                         from: rect,
                         dragging: .body,

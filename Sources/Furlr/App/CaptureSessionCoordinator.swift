@@ -269,7 +269,7 @@ public final class CaptureSessionCoordinator {
     }
 
     /// Reads the current system clipboard image directly into the standalone annotation editor
-    /// (with full annotation tools, OCR, Smart Redact, Table Extract, Subject Lift, Backdrop, and Pin).
+    /// (with full annotation tools, OCR, Smart Redact, Table Extract, Subject Lift, and Pin).
     @discardableResult
     public func openClipboardImageForAnnotation(from pasteboard: NSPasteboard = .general) -> Bool {
         guard let clip = ClipboardImageReader.readImage(from: pasteboard) else {
@@ -379,99 +379,11 @@ public final class CaptureSessionCoordinator {
 
         window.annotationCanvas.commitActiveTextEditorIfNeeded()
 
-        let generation = sessionGeneration
         let items = window.annotationCanvas.document.items
         let scaleFactor = window.display.scaleFactor
         let screenFrame = window.display.screenFrame
-        let applyBackdrop = registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop)
-        let backdropPreset = registry.backdropPreset
         let applyWatermark = registry.isEnabled(.watermark) && activePluginFeatures.contains(.watermark)
         let watermarkConfig = registry.watermarkConfig
-
-        // Shadowless single-window capture path (`plugin.backdrop` + magnetically snapped window)
-        if registry.isEnabled(.backdrop), let snappedID = window.selectionView.snappedWindowID {
-            let sourceImage = window.display.image
-            let viewSize = window.selectionView.bounds.size
-            let mosaicCache = window.annotationCanvas.mosaicCache
-            let task = Task { [weak self] in
-                guard let self else { return }
-                var baseImage: CGImage?
-                if let shadowless = try? await BackdropPlugin.captureWindowWithoutShadow(
-                    windowID: snappedID,
-                    scaleFactor: scaleFactor
-                ) {
-                    guard !Task.isCancelled, self.sessionGeneration == generation else { return }
-                    let shiftedItems = items.map { $0.translated(by: CGSize(width: -rect.minX, height: -rect.minY)) }
-                    let logicalSize = CGSize(
-                        width: CGFloat(shadowless.width) / max(1.0, scaleFactor),
-                        height: CGFloat(shadowless.height) / max(1.0, scaleFactor)
-                    )
-                    baseImage = CompositeRenderer.renderFullImage(
-                        source: shadowless,
-                        logicalSize: logicalSize,
-                        items: shiftedItems,
-                        mosaicCache: nil,
-                        mosaicStyle: self.registry.mosaicStyle
-                    )
-                } else {
-                    guard !Task.isCancelled, self.sessionGeneration == generation else { return }
-                    baseImage = CompositeRenderer.renderCropped(
-                        source: sourceImage,
-                        viewSize: viewSize,
-                        selectionRectInView: rect,
-                        items: items,
-                        mosaicCache: mosaicCache,
-                        mosaicStyle: self.registry.mosaicStyle
-                    )
-                }
-
-                guard !Task.isCancelled, self.sessionGeneration == generation, var output = baseImage else {
-                    if self.sessionGeneration == generation {
-                        self.cancelSession()
-                    }
-                    return
-                }
-
-                if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
-                    to: output,
-                    scaleFactor: scaleFactor,
-                    config: watermarkConfig
-                ) {
-                    output = stamped
-                }
-
-                var pointSize = CGSize(
-                    width: CGFloat(output.width) / max(1.0, scaleFactor),
-                    height: CGFloat(output.height) / max(1.0, scaleFactor)
-                )
-                if applyBackdrop {
-                    let padding: CGFloat = 28
-                    if let framed = BackdropPlugin.composeBackdrop(
-                        around: output,
-                        preset: backdropPreset,
-                        paddingPoints: padding,
-                        cornerRadiusPoints: 12,
-                        scaleFactor: scaleFactor
-                    ) {
-                        output = framed
-                        pointSize = CGSize(width: pointSize.width + padding * 2, height: pointSize.height + padding * 2)
-                    }
-                }
-
-                let copied = ClipboardWriter.writeImage(output, pointSize: pointSize)
-                let workbenchEnabled = self.registry.isEnabled(.workbench)
-                if copied, workbenchEnabled {
-                    self.onAreaCaptureSucceeded?(output, pointSize, scaleFactor)
-                }
-                self.cancelSession()
-                if copied {
-                    let message = workbenchEnabled ? "已复制到剪贴板并存入工作台" : "已复制到剪贴板"
-                    FeedbackToastHUD.shared.show(message: message, onScreen: screenFrame)
-                }
-            }
-            activeSessionTasks.append(task)
-            return
-        }
 
         // Standard instant in-memory Retina crop & composite path
         guard var rendered = CompositeRenderer.renderCropped(
@@ -494,24 +406,7 @@ public final class CaptureSessionCoordinator {
             rendered = stamped
         }
 
-        var outputPointSize = rect.size
-        if applyBackdrop {
-            let padding: CGFloat = 28
-            if let framed = BackdropPlugin.composeBackdrop(
-                around: rendered,
-                preset: backdropPreset,
-                paddingPoints: padding,
-                cornerRadiusPoints: 12,
-                scaleFactor: scaleFactor
-            ) {
-                rendered = framed
-                outputPointSize = CGSize(
-                    width: rect.width + padding * 2,
-                    height: rect.height + padding * 2
-                )
-            }
-        }
-
+        let outputPointSize = rect.size
         let copied = ClipboardWriter.writeImage(rendered, pointSize: outputPointSize)
         let workbenchEnabled = registry.isEnabled(.workbench)
         if copied, workbenchEnabled {
@@ -524,7 +419,7 @@ public final class CaptureSessionCoordinator {
         }
     }
 
-    /// Explicitly exports the current selection (with annotations, watermark & backdrop) to PNG / JPG / JPEG via NSSavePanel.
+    /// Explicitly exports the current selection (with annotations & watermark) to PNG / JPG / JPEG via NSSavePanel.
     public func saveSelectionToFile(format: ImageExportFormat = .png) {
         guard let window = activeOverlayWindow,
               let rect = window.selectionView.selectionRect,
@@ -537,8 +432,6 @@ public final class CaptureSessionCoordinator {
         let items = window.annotationCanvas.document.items
         let scaleFactor = window.display.scaleFactor
         let screenFrame = window.display.screenFrame
-        let applyBackdrop = registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop)
-        let backdropPreset = registry.backdropPreset
         let applyWatermark = registry.isEnabled(.watermark) && activePluginFeatures.contains(.watermark)
         let watermarkConfig = registry.watermarkConfig
 
@@ -561,23 +454,8 @@ public final class CaptureSessionCoordinator {
             rendered = stamped
         }
 
-        var outputPointSize = rect.size
-        if applyBackdrop {
-            let padding: CGFloat = 28
-            if let framed = BackdropPlugin.composeBackdrop(
-                around: rendered,
-                preset: backdropPreset,
-                paddingPoints: padding,
-                cornerRadiusPoints: 12,
-                scaleFactor: scaleFactor
-            ) {
-                rendered = framed
-                outputPointSize = CGSize(width: rect.width + padding * 2, height: rect.height + padding * 2)
-            }
-        }
-
         cancelSession(restorePreviousApp: false)
-        if ClipboardWriter.saveImageWithPanel(rendered, pointSize: outputPointSize, format: format) {
+        if ClipboardWriter.saveImageWithPanel(rendered, pointSize: rect.size, format: format) {
             FeedbackToastHUD.shared.show(message: "已保存 \(format.displayTitle) 文件", onScreen: screenFrame)
         }
     }
@@ -594,9 +472,6 @@ public final class CaptureSessionCoordinator {
         for window in overlayWindows {
             if !registry.isEnabled(.inspector) {
                 window.selectionView.inspectorEngine = nil
-            }
-            if !registry.isEnabled(.backdrop) {
-                window.selectionView.snapWindowCandidates = []
             }
             window.selectionView.needsDisplay = true
             window.annotationCanvas.needsDisplay = true
@@ -646,8 +521,6 @@ public final class CaptureSessionCoordinator {
             runSmartRedactPlugin(on: window)
         case .inspector:
             toggleInspectorPlugin(on: window)
-        case .backdrop:
-            toggleBackdropPlugin(on: window)
         case .watermark:
             toggleWatermarkPlugin(on: window)
         case .tableExtract:
@@ -836,87 +709,11 @@ public final class CaptureSessionCoordinator {
         guard let rect = window.selectionView.selectionRect else { return }
         window.annotationCanvas.commitActiveTextEditorIfNeeded()
 
-        let generation = sessionGeneration
         let items = window.annotationCanvas.document.items
         let scaleFactor = window.display.scaleFactor
-        let applyBackdrop = registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop)
-        let backdropPreset = registry.backdropPreset
         let applyWatermark = registry.isEnabled(.watermark) && activePluginFeatures.contains(.watermark)
         let watermarkConfig = registry.watermarkConfig
         let targetVisibleFrame = visibleFrame(for: window.display)
-
-        // Support shadowless snapped window pin when `plugin.backdrop` snapped a window
-        if registry.isEnabled(.backdrop), let snappedID = window.selectionView.snappedWindowID {
-            let sourceImage = window.display.image
-            let viewSize = window.selectionView.bounds.size
-            let mosaicCache = window.annotationCanvas.mosaicCache
-            let task = Task { [weak self] in
-                guard let self else { return }
-                var baseImage: CGImage?
-                if let shadowless = try? await BackdropPlugin.captureWindowWithoutShadow(
-                    windowID: snappedID,
-                    scaleFactor: scaleFactor
-                ) {
-                    guard !Task.isCancelled, self.sessionGeneration == generation else { return }
-                    let shifted = items.map { $0.translated(by: CGSize(width: -rect.minX, height: -rect.minY)) }
-                    let logicalSize = CGSize(
-                        width: CGFloat(shadowless.width) / max(1.0, scaleFactor),
-                        height: CGFloat(shadowless.height) / max(1.0, scaleFactor)
-                    )
-                    baseImage = CompositeRenderer.renderFullImage(
-                        source: shadowless,
-                        logicalSize: logicalSize,
-                        items: shifted,
-                        mosaicCache: nil,
-                        mosaicStyle: self.registry.mosaicStyle
-                    )
-                } else {
-                    guard !Task.isCancelled, self.sessionGeneration == generation else { return }
-                    baseImage = CompositeRenderer.renderCropped(
-                        source: sourceImage,
-                        viewSize: viewSize,
-                        selectionRectInView: rect,
-                        items: items,
-                        mosaicCache: mosaicCache,
-                        mosaicStyle: self.registry.mosaicStyle
-                    )
-                }
-
-                guard !Task.isCancelled, self.sessionGeneration == generation, var rendered = baseImage else { return }
-                if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
-                    to: rendered,
-                    scaleFactor: scaleFactor,
-                    config: watermarkConfig
-                ) {
-                    rendered = stamped
-                }
-                var logicalSize = CGSize(
-                    width: CGFloat(rendered.width) / max(1.0, scaleFactor),
-                    height: CGFloat(rendered.height) / max(1.0, scaleFactor)
-                )
-                if applyBackdrop {
-                    let padding: CGFloat = 28
-                    if let framed = BackdropPlugin.composeBackdrop(
-                        around: rendered,
-                        preset: backdropPreset,
-                        paddingPoints: padding,
-                        cornerRadiusPoints: 12,
-                        scaleFactor: scaleFactor
-                    ) {
-                        rendered = framed
-                        logicalSize = CGSize(width: logicalSize.width + padding * 2, height: logicalSize.height + padding * 2)
-                    }
-                }
-                self.cancelSession(restorePreviousApp: false)
-                PinOverlayManager.shared.pin(
-                    image: rendered,
-                    logicalImageSize: logicalSize,
-                    withinScreenVisibleFrame: targetVisibleFrame
-                )
-            }
-            activeSessionTasks.append(task)
-            return
-        }
 
         guard var rendered = CompositeRenderer.renderCropped(
             source: window.display.image,
@@ -937,25 +734,10 @@ public final class CaptureSessionCoordinator {
             rendered = stamped
         }
 
-        var pinLogicalSize = rect.size
-        if applyBackdrop {
-            let padding: CGFloat = 28
-            if let framed = BackdropPlugin.composeBackdrop(
-                around: rendered,
-                preset: backdropPreset,
-                paddingPoints: padding,
-                cornerRadiusPoints: 12,
-                scaleFactor: scaleFactor
-            ) {
-                rendered = framed
-                pinLogicalSize = CGSize(width: rect.width + padding * 2, height: rect.height + padding * 2)
-            }
-        }
-
         cancelSession(restorePreviousApp: false)
         PinOverlayManager.shared.pin(
             image: rendered,
-            logicalImageSize: pinLogicalSize,
+            logicalImageSize: rect.size,
             withinScreenVisibleFrame: targetVisibleFrame
         )
     }
@@ -1092,27 +874,6 @@ public final class CaptureSessionCoordinator {
         refreshActiveToolbar()
     }
 
-    private func toggleBackdropPlugin(on window: SelectionOverlayWindow) {
-        if activePluginFeatures.contains(.backdrop) {
-            activePluginFeatures.remove(.backdrop)
-            for overlay in overlayWindows {
-                overlay.selectionView.activeBackdropTitle = nil
-            }
-        } else {
-            activePluginFeatures.insert(.backdrop)
-            for overlay in overlayWindows {
-                overlay.selectionView.activeBackdropTitle = registry.backdropPreset.title
-            }
-            FeedbackToastHUD.shared.show(
-                message: "已启用「\(registry.backdropPreset.title)」衬底，点击确定输出",
-                symbol: PluggableFeature.backdrop.symbolName,
-                onScreen: window.display.screenFrame,
-                anchorRect: selectionGlobalFrame(for: window)
-            )
-        }
-        refreshActiveToolbar()
-    }
-
     private func toggleWatermarkPlugin(on window: SelectionOverlayWindow) {
         if activePluginFeatures.contains(.watermark) {
             activePluginFeatures.remove(.watermark)
@@ -1133,16 +894,6 @@ public final class CaptureSessionCoordinator {
                 anchorRect: selectionGlobalFrame(for: window),
                 duration: 1.6
             )
-        }
-        refreshActiveToolbar()
-    }
-
-    public func selectBackdropPreset(_ preset: BackdropPreset) {
-        registry.backdropPreset = preset
-        if activePluginFeatures.contains(.backdrop) {
-            for overlay in overlayWindows {
-                overlay.selectionView.activeBackdropTitle = preset.title
-            }
         }
         refreshActiveToolbar()
     }
@@ -1424,12 +1175,8 @@ public final class CaptureSessionCoordinator {
         let effectiveColor = registry.isPaletteVisible ? activeColor : registry.defaultColor
         let effectiveStroke = registry.isPaletteVisible ? activeStrokeWidth : registry.defaultStrokeWidth
         let effectiveTextStyle = registry.isPaletteVisible ? activeTextStyle : registry.defaultTextStyle
-        let effectiveBackdropTitle = (registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop))
-            ? registry.backdropPreset.title
-            : nil
         for window in overlayWindows {
             window.selectionView.activeTool = activeTool
-            window.selectionView.activeBackdropTitle = effectiveBackdropTitle
             window.annotationCanvas.activeTool = activeTool
             window.annotationCanvas.activeColor = effectiveColor
             window.annotationCanvas.activeStrokeWidth = effectiveStroke
@@ -1452,16 +1199,6 @@ public final class CaptureSessionCoordinator {
             configureCallbacks(for: overlay)
             overlay.orderFrontRegardless()
             overlayWindows.append(overlay)
-
-            // Lazily discover on-screen windows for magnetic snap ONLY if `plugin.backdrop` is enabled
-            if registry.isEnabled(.backdrop) {
-                let task = Task { [weak self, weak overlay] in
-                    let candidates = await BackdropPlugin.discoverWindows(on: display)
-                    guard let self, !Task.isCancelled, self.sessionGeneration == generation else { return }
-                    overlay?.selectionView.snapWindowCandidates = candidates
-                }
-                activeSessionTasks.append(task)
-            }
         }
 
         state = .selecting
@@ -1473,7 +1210,7 @@ public final class CaptureSessionCoordinator {
             app.activate(ignoringOtherApps: true)
         }
 
-        // Focus overlay containing current mouse pointer so keyboard shortcuts (`Esc`, `I`, `B`, etc.) work immediately.
+        // Focus overlay containing current mouse pointer so keyboard shortcuts (`Esc`, `I`, etc.) work immediately.
         let mouseLocation = NSEvent.mouseLocation
         let target = overlayWindows.first { $0.frame.contains(mouseLocation) } ?? overlayWindows.first
         activeOverlayWindow = target
@@ -1611,9 +1348,6 @@ public final class CaptureSessionCoordinator {
             onSelectTextStyle: { [weak self] style in
                 self?.selectTextStyle(style)
             },
-            onSelectBackdropPreset: { [weak self] preset in
-                self?.selectBackdropPreset(preset)
-            },
             onTriggerScrollCapture: { [weak self] in
                 guard let self, self.registry.isScrollCaptureEnabled else { return }
                 self.beginScrollCapture()
@@ -1654,7 +1388,6 @@ public final class CaptureSessionCoordinator {
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
             activeTextStyle: activeTextStyle,
-            activeBackdropPreset: registry.backdropPreset,
             canUndo: doc.canUndo,
             canRedo: doc.canRedo,
             activePluginFeatures: activePluginFeatures,

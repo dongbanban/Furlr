@@ -197,29 +197,29 @@ public struct WorkbenchView: View {
 
                 Text("\(enlarged.pixelWidth) × \(enlarged.pixelHeight) px")
                     .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.textSecondary)
 
                 if store.isCombiMode {
                     Text("仅预览")
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Color.primary.opacity(0.07))
+                                .fill(AppTheme.subtleChipFill)
                         )
                 }
 
                 if enlarged.isCombiResult {
                     Text("拼图结果")
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Color.primary.opacity(0.07))
+                                .fill(AppTheme.subtleChipFill)
                         )
                 }
 
@@ -264,12 +264,12 @@ public struct WorkbenchView: View {
                         .font(.system(size: 13.5, weight: .semibold))
                     Text("\(store.items.count)")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(Color.primary.opacity(0.07))
+                                .fill(AppTheme.subtleChipFill)
                         )
                     if store.isBatchSelecting {
                         Text("批量选择")
@@ -401,7 +401,7 @@ public struct WorkbenchView: View {
                 HStack(spacing: 6) {
                     Text("Combi Mode")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(store.isCombiMode ? Color.primary : Color.secondary)
+                        .foregroundStyle(store.isCombiMode ? AppTheme.textPrimary : AppTheme.textSecondary)
                     Toggle("", isOn: $store.isCombiMode)
                         .toggleStyle(.switch)
                         .labelsHidden()
@@ -458,15 +458,15 @@ private struct WorkbenchPDFExportPopoverContent: View {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
                                 .font(.system(size: 13))
-                                .foregroundStyle(isSelected ? AppTheme.accent : Color.secondary)
+                                .foregroundStyle(isSelected ? AppTheme.accent : AppTheme.textSecondary)
                                 .padding(.top, 1)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(mode.title)
                                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(Color.primary)
+                                    .foregroundStyle(AppTheme.textPrimary)
                                 Text(mode.detail)
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(Color.secondary)
+                                    .foregroundStyle(AppTheme.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
@@ -665,7 +665,7 @@ private struct WorkbenchNormalGalleryView: View {
         return HStack(spacing: 10) {
             Image(systemName: hasSelection ? "checkmark.circle.fill" : "circle.dashed")
                 .font(.system(size: 13))
-                .foregroundStyle(hasSelection ? AppTheme.accent : Color.secondary)
+                .foregroundStyle(hasSelection ? AppTheme.accent : AppTheme.textSecondary)
 
             Text(
                 hasSelection
@@ -673,7 +673,7 @@ private struct WorkbenchNormalGalleryView: View {
                     : "点击或拖拽框选截图以批量删除或导出 PDF（支持 ⇧ 连续选择、⌘A 全选）"
             )
             .font(.system(size: 11.5, weight: hasSelection ? .medium : .regular))
-            .foregroundStyle(hasSelection ? Color.primary : Color.secondary)
+            .foregroundStyle(hasSelection ? AppTheme.textPrimary : AppTheme.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
 
@@ -1053,12 +1053,12 @@ private struct CombiFreeSnapWorkspaceView: View {
                         HStack(spacing: 6) {
                             Image(systemName: store.freeSnapCluster.isEmpty ? "hand.draw" : "square.stack.3d.up")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                             Text(store.freeSnapCluster.isEmpty
                                  ? "拖动任意截图靠近另一张截图的四边吸附拼接（最多 3×3），单击缩略图可放大预览"
                                  : "工作台素材 · 拖至上方拼图簇边沿或虚线空位继续拼接")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 0)
@@ -1076,7 +1076,7 @@ private struct CombiFreeSnapWorkspaceView: View {
                         } else if looseItems.isEmpty {
                             Text("全部图片均已加入当前拼图簇")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 12)
                         } else if !store.freeSnapCluster.isEmpty {
@@ -1270,12 +1270,12 @@ private struct CombiFreeSnapWorkspaceView: View {
             HStack(spacing: 8) {
                 Text("\(rows)×\(cols) 吸附预览")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.textSecondary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(Color.primary.opacity(0.06))
+                            .fill(AppTheme.subtleChipFill)
                     )
                 if !validation.isValid {
                     Text(validation.statusMessage)
@@ -1626,7 +1626,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                         HStack(spacing: 8) {
                             Text("网格布局")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                             RestrainedSegmentedControl(
                                 options: CombiGridPreset.allCases,
                                 selection: $store.combiGridPreset,
@@ -1682,10 +1682,10 @@ private struct CombiGridTemplateWorkspaceView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "square.grid.2x2")
                                 .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                             Text("拖动下方截图至上方 \(preset.title) 网格中（支持任意 ≥2 张实心矩形或完整宫格），单击缩略图可放大预览")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             Spacer(minLength: 0)
@@ -1696,7 +1696,7 @@ private struct CombiGridTemplateWorkspaceView: View {
                         if store.items.isEmpty {
                             Text("工作台暂无图片，请先截屏或拖入本地图片后再进行拼图")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.textSecondary)
                                 .padding(.horizontal, 16)
                                 .padding(.bottom, 12)
                         } else {
@@ -2017,11 +2017,11 @@ private func combiBottomBar(
         HStack(spacing: 6) {
             Image(systemName: validation.isValid ? "checkmark.circle.fill" : "info.circle")
                 .font(.system(size: 13))
-                .foregroundStyle(validation.isValid ? Color.green : Color.secondary)
+                .foregroundStyle(validation.isValid ? Color.green : AppTheme.textSecondary)
 
             Text(validation.statusMessage)
                 .font(.system(size: 11.5, weight: validation.isValid ? .medium : .regular))
-                .foregroundStyle(validation.isValid ? Color.primary : Color.secondary)
+                .foregroundStyle(validation.isValid ? AppTheme.textPrimary : AppTheme.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
@@ -2033,7 +2033,7 @@ private func combiBottomBar(
         HStack(spacing: 6) {
             Text("间隙")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize()
 
             RestrainedSegmentedControl(
@@ -2055,7 +2055,7 @@ private func combiBottomBar(
         HStack(spacing: 6) {
             Text("底色")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize()
 
             CombiBackgroundSwatchPicker(
@@ -2127,7 +2127,7 @@ private struct RestrainedSegmentedControl<Option: Identifiable & Hashable>: View
                             weight: isSelected ? .semibold : .medium,
                             design: usesMonospacedFont ? .monospaced : .default
                         ))
-                        .foregroundStyle(isSelected || isHovered ? Color.primary : Color.secondary)
+                        .foregroundStyle(isSelected || isHovered ? AppTheme.textPrimary : AppTheme.textSecondary)
                         .padding(.horizontal, horizontalPadding)
                         .frame(height: 21)
                         .background(
@@ -2219,8 +2219,6 @@ private struct CombiBackgroundSwatchPicker: View {
                             )
                     }
                     .frame(width: 21, height: 21)
-                    .scaleEffect(isHovered ? 1.08 : 1.0)
-                    .animation(.easeOut(duration: 0.10), value: isHovered)
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -2321,12 +2319,13 @@ private func emptyStateView(symbol: String, title: String, subtitle: String) -> 
     VStack(spacing: 10) {
         Image(systemName: symbol)
             .font(.system(size: 32, weight: .light))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppTheme.textSecondary)
         Text(title)
             .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(AppTheme.textPrimary)
         Text(subtitle)
             .font(.system(size: 12))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppTheme.textSecondary)
             .multilineTextAlignment(.center)
             .frame(maxWidth: 360)
     }

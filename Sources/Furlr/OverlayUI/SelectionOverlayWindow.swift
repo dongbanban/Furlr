@@ -101,7 +101,6 @@ public final class SelectionOverlayWindow: NSPanel {
         activeStrokeWidth: StrokeWidthPreset,
         activeFontSize: CGFloat,
         activeTextStyle: TextAnnotationStyle = .plain,
-        activeBackdropPreset: BackdropPreset,
         canUndo: Bool,
         canRedo: Bool,
         activePluginFeatures: Set<PluggableFeature>,
@@ -133,7 +132,6 @@ public final class SelectionOverlayWindow: NSPanel {
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
             activeTextStyle: activeTextStyle,
-            activeBackdropPreset: activeBackdropPreset,
             canUndo: canUndo,
             canRedo: canRedo,
             activePluginFeatures: activePluginFeatures,
@@ -229,7 +227,6 @@ public final class SelectionOverlayWindow: NSPanel {
             selectionView.invalidateSelectionDragHover()
             selectionView.displayImage = nil
             selectionView.inspectorEngine = nil
-            selectionView.snapWindowCandidates = []
             annotationCanvas.backingImage = nil
             annotationCanvas.mosaicCache.invalidate()
         }
@@ -250,7 +247,6 @@ public final class SelectionOverlayWindow: NSPanel {
         selectionView.displayImage = nil
         selectionView.selectionRect = nil
         selectionView.inspectorEngine = nil
-        selectionView.snapWindowCandidates = []
         selectionView.onSelectionBegan = nil
         selectionView.onSelectionChanged = nil
         selectionView.onSelectionCommitted = nil

@@ -1,5 +1,7 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
+import SwiftUI
 import Testing
 @testable import FurlrCore
 
@@ -35,7 +37,6 @@ struct FeatureRegistryTests {
         #expect(!registry.isEnabled(.pin))
         #expect(!registry.isEnabled(.smartRedact))
         #expect(!registry.isEnabled(.inspector))
-        #expect(!registry.isEnabled(.backdrop))
         #expect(!registry.isEnabled(.tableExtract))
         #expect(!registry.isEnabled(.subjectLift))
 
@@ -156,33 +157,34 @@ struct FeatureRegistryTests {
         #expect(manager.suspendReasons.isEmpty)
     }
 
-    @Test("Noble theme palette defaults to Royal Amethyst, persists Light/Dark preference, and calibrates tones per appearance")
-    func nobleThemeAndAppearancePersistence() {
+    @Test("Appearance mode persists cleanly and single native accent calibrates contrast for Light and Dark Mode")
+    func appearancePersistenceAndSingleNativeAccent() throws {
         let suiteName = "com.furlr.theme.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let writer = FeatureRegistry(defaults: defaults)
-        #expect(writer.themePalette == .royalAmethyst)
         #expect(writer.appearanceMode == .system)
 
-        writer.themePalette = .champagneGold
         writer.appearanceMode = .dark
 
         let reader = FeatureRegistry(defaults: defaults)
-        #expect(reader.themePalette == .champagneGold)
         #expect(reader.appearanceMode == .dark)
 
-        // Every noble palette must provide distinct light/dark calibrated foreground tones
-        // where dark-mode foreground accents have higher luminance than light-mode foreground accents.
-        for palette in AppThemePalette.allCases {
-            let light = palette.lightTones.accent
-            let dark = palette.darkTones.accent
-            let lightLuma = 0.2126 * light.r + 0.7152 * light.g + 0.0722 * light.b
-            let darkLuma = 0.2126 * dark.r + 0.7152 * dark.g + 0.0722 * dark.b
-            #expect(darkLuma > lightLuma)
-            #expect(light != dark)
+        // Single native accent must have higher luminance in Dark Mode than in Light Mode
+        let lightAppearance = try #require(NSAppearance(named: .aqua))
+        let darkAppearance = try #require(NSAppearance(named: .darkAqua))
+        var lightLuma: CGFloat = 0
+        var darkLuma: CGFloat = 0
+        lightAppearance.performAsCurrentDrawingAppearance {
+            let c = AppTheme.accentNSColor.usingColorSpace(.sRGB)!
+            lightLuma = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
         }
+        darkAppearance.performAsCurrentDrawingAppearance {
+            let c = AppTheme.accentNSColor.usingColorSpace(.sRGB)!
+            darkLuma = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+        }
+        #expect(darkLuma > lightLuma)
 
         // Appearance modes map cleanly to AppKit NSAppearance & SwiftUI ColorScheme
         #expect(AppAppearanceMode.system.nsAppearance == nil)
@@ -191,5 +193,66 @@ struct FeatureRegistryTests {
         #expect(AppAppearanceMode.light.swiftUIColorScheme == .light)
         #expect(AppAppearanceMode.dark.nsAppearance?.name == .darkAqua)
         #expect(AppAppearanceMode.dark.swiftUIColorScheme == .dark)
+    }
+
+    @Test("Spotlight feature uses concise title and AppTheme typography calibrates high Dark Mode contrast")
+    func spotlightRenameAndDarkModeTypographyContrast() throws {
+        #expect(PluggableFeature.spotlight.title == "聚光灯")
+
+        let darkAppearance = try #require(NSAppearance(named: .darkAqua))
+        let lightAppearance = try #require(NSAppearance(named: .aqua))
+
+        var darkSecondaryLuma: CGFloat = 0
+        var lightSecondaryLuma: CGFloat = 0
+        var darkPrimaryLuma: CGFloat = 0
+
+        darkAppearance.performAsCurrentDrawingAppearance {
+            let sec = AppTheme.textSecondaryNSColor.usingColorSpace(.sRGB)!
+            darkSecondaryLuma = 0.2126 * sec.redComponent + 0.7152 * sec.greenComponent + 0.0722 * sec.blueComponent
+            let pri = AppTheme.textPrimaryNSColor.usingColorSpace(.sRGB)!
+            darkPrimaryLuma = 0.2126 * pri.redComponent + 0.7152 * pri.greenComponent + 0.0722 * pri.blueComponent
+        }
+        lightAppearance.performAsCurrentDrawingAppearance {
+            let sec = AppTheme.textSecondaryNSColor.usingColorSpace(.sRGB)!
+            lightSecondaryLuma = 0.2126 * sec.redComponent + 0.7152 * sec.greenComponent + 0.0722 * sec.blueComponent
+        }
+
+        // Dark mode secondary text ("另存为", captions, tooltips) must be bright & legible (not dim gray)
+        #expect(darkSecondaryLuma >= 0.82)
+        #expect(darkPrimaryLuma >= 0.94)
+        #expect(lightSecondaryLuma <= 0.35)
+    }
+
+    @Test("FloatingToolbarView stays single-row for default core set and wraps into compact two-row dock when all plugins are enabled")
+    func adaptiveToolbarSingleAndTwoRowSizing() {
+        let registry = FeatureRegistry(defaults: makeIsolatedDefaults())
+        let defaultLayout = ToolbarLayoutDescriptor.from(registry: registry)
+        #expect(defaultLayout.totalItemCount(includesSaveButton: true) == 12)
+        #expect(!defaultLayout.usesTwoRowLayout(includesSaveButton: true))
+
+        let singleHost = NSHostingView(rootView: FloatingToolbarView(
+            registry: registry,
+            isPreviewMode: true,
+            actions: FloatingToolbarActions(onSaveToFile: { _ in })
+        ))
+        singleHost.layoutSubtreeIfNeeded()
+        let singleSize = singleHost.fittingSize
+        #expect(singleSize.width > 300 && singleSize.width <= 430)
+        #expect(singleSize.height < 52)
+
+        // Enable every pluggable feature: toolbar must switch to two compact rows instead of sprawling >750pt wide
+        registry.enableAllFeatures()
+        let allLayout = ToolbarLayoutDescriptor.from(registry: registry)
+        #expect(allLayout.usesTwoRowLayout(includesSaveButton: true))
+
+        let twoRowHost = NSHostingView(rootView: FloatingToolbarView(
+            registry: registry,
+            isPreviewMode: true,
+            actions: FloatingToolbarActions(onSaveToFile: { _ in })
+        ))
+        twoRowHost.layoutSubtreeIfNeeded()
+        let twoRowSize = twoRowHost.fittingSize
+        #expect(twoRowSize.width <= 460)
+        #expect(twoRowSize.height >= 64 && twoRowSize.height <= 90)
     }
 }

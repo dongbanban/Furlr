@@ -202,7 +202,7 @@ public enum CompositeRenderer {
         return context.makeImage()
     }
 
-    /// Renders `items` directly onto a full image (used by LongImageEditorWindow, shadowless snap, & tests).
+    /// Renders `items` directly onto a full image (used by LongImageEditorWindow & tests).
     @MainActor
     public static func renderFullImage(
         source: CGImage,

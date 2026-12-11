@@ -363,7 +363,7 @@ struct WorkbenchTests {
         #expect(canvas.document.items.count == 2)
     }
 
-    @Test("Enlarged toolbar hides pointer, scroll capture, pin, and backdrop while keeping OCR/Inspector/AI tools")
+    @Test("Enlarged toolbar hides pointer, scroll capture, pin, and live pin while keeping OCR/Inspector/AI tools")
     func enlargedToolbarDescriptorFiltering() {
         let registry = FeatureRegistry(defaults: makeIsolatedDefaults())
         registry.enableAllFeatures()
@@ -373,13 +373,13 @@ struct WorkbenchTests {
             hidePointerTool: true,
             hideScrollCaptureButton: true,
             hideActionPlugins: false,
-            disabledActionPlugins: [.pin, .backdrop]
+            disabledActionPlugins: [.pin, .livePin]
         )
 
         #expect(!layout.showsPointer)
         #expect(!layout.showsScrollCapture)
         #expect(!layout.actionPlugins.contains(.pin))
-        #expect(!layout.actionPlugins.contains(.backdrop))
+        #expect(!layout.actionPlugins.contains(.livePin))
         #expect(layout.actionPlugins.contains(.ocr))
         #expect(layout.actionPlugins.contains(.smartRedact))
         #expect(layout.actionPlugins.contains(.inspector))

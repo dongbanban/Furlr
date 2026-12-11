@@ -9,8 +9,7 @@ public enum FeedbackToastTone: Equatable, Sendable {
     case warning
     case error
 
-    /// Infers an appropriate semantic tone from legacy SF Symbol + message conventions
-    /// so every existing call site automatically receives accurate high-contrast styling.
+    /// Infers an appropriate semantic tone from SF Symbol + message conventions.
     public static func infer(symbol: String, message: String) -> FeedbackToastTone {
         if message.contains("冲突") {
             return .warning
@@ -42,17 +41,12 @@ public enum FeedbackToastTone: Equatable, Sendable {
 @Observable
 private final class ToastPresentationState {
     var isPresented: Bool = false
-    var pulseExpanded: Bool = false
-    var progress: CGFloat = 1.0
     var isHovered: Bool = false
 }
 
-/// Prominent, refined macOS floating HUD capsule displaying operation feedback
-/// (e.g. "已复制到剪贴板", "已保存 PNG 文件", OCR actions, or in-selection Smart Redact notices).
-///
-/// Docks cleanly at top-center below the menu bar (or centered inside `anchorRect` during
-/// in-selection operations), adapts to Light/Dark mode and Furlr's active noble theme palette,
-/// and floats above `.screenSaver` overlays with zero retained capture buffers.
+/// Clean native macOS floating HUD pill displaying concise operation feedback.
+/// Docks at top-center below the menu bar (or centered inside `anchorRect`),
+/// adapts cleanly to Light/Dark Mode, and floats above `.screenSaver` overlays.
 @MainActor
 public final class FeedbackToastHUD {
     public static let shared = FeedbackToastHUD()
@@ -60,15 +54,14 @@ public final class FeedbackToastHUD {
     /// Vertical inset below the top edge of `screenFrame` (typically `visibleFrame` beneath the menu bar).
     public static let topScreenInset: CGFloat = 24.0
     /// Default display duration for standard feedback toasts.
-    public static let defaultDuration: TimeInterval = 2.2
+    public static let defaultDuration: TimeInterval = 2.0
     /// Minimum display duration when an interactive action button is shown.
-    public static let minimumActionDuration: TimeInterval = 4.5
+    public static let minimumActionDuration: TimeInterval = 4.2
 
-    /// Transparent outer padding inside the borderless NSPanel so multi-layer shadows and
-    /// spring entrance motion are never clipped by window bounds.
-    private static let shadowInsetHorizontal: CGFloat = 28.0
-    private static let shadowInsetTop: CGFloat = 20.0
-    private static let shadowInsetBottom: CGFloat = 34.0
+    /// Transparent outer padding inside the borderless NSPanel so the soft shadow is never clipped.
+    private static let shadowInsetHorizontal: CGFloat = 18.0
+    private static let shadowInsetTop: CGFloat = 14.0
+    private static let shadowInsetBottom: CGFloat = 20.0
 
     private var panel: NSPanel?
     private var dismissTask: Task<Void, Never>?
@@ -88,9 +81,9 @@ public final class FeedbackToastHUD {
 
     public init() {}
 
-    /// Pure deterministic origin placement for the visible toast capsule (AppKit global coordinates).
+    /// Pure deterministic origin placement for the visible toast pill (AppKit global coordinates).
     /// When `anchorRect` (e.g. the active screenshot selection) is supplied, centers cleanly
-    /// inside the selection rect; otherwise docks prominently at top-center below the menu bar.
+    /// inside the selection rect; otherwise docks at top-center below the menu bar.
     public static func computeOrigin(
         toastSize: CGSize,
         in screenFrame: CGRect,
@@ -115,8 +108,6 @@ public final class FeedbackToastHUD {
         return CGPoint(x: clampedX.rounded(), y: clampedY.rounded())
     }
 
-    /// Maps full display `screen.frame` inputs (which include the menu bar / notch) to
-    /// `screen.visibleFrame` when placing a top-center global toast so it never overlaps the menu bar.
     private static func resolveSafeScreenFrame(_ requested: CGRect?, hasAnchor: Bool) -> CGRect {
         if let requested {
             if !hasAnchor,
@@ -159,7 +150,7 @@ public final class FeedbackToastHUD {
         if hasAction {
             effectiveDuration = max(effectiveDuration, Self.minimumActionDuration)
         } else if resolvedTone == .error || resolvedTone == .warning {
-            effectiveDuration = max(effectiveDuration, 2.8)
+            effectiveDuration = max(effectiveDuration, 2.6)
         }
         effectiveDuration = max(0.8, effectiveDuration)
         self.activeDismissDuration = effectiveDuration
@@ -181,7 +172,6 @@ public final class FeedbackToastHUD {
             message: message,
             tone: resolvedTone,
             isTopDocked: !hasAnchor,
-            duration: effectiveDuration,
             actionTitle: actionTitle,
             onAction: wrappedAction,
             state: state,
@@ -218,8 +208,6 @@ public final class FeedbackToastHUD {
             backing: .buffered,
             defer: false
         )
-        // Must float strictly above SelectionOverlayWindow (.screenSaver) so in-overlay notices
-        // (e.g. Smart Redact "未在选区内识别到敏感信息") are always visible immediately.
         hudPanel.level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         hudPanel.isOpaque = false
         hudPanel.backgroundColor = .clear
@@ -229,23 +217,17 @@ public final class FeedbackToastHUD {
         hudPanel.isReleasedWhenClosed = false
         hudPanel.animationBehavior = .none
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        hudPanel.appearance = AppTheme.appearanceMode.nsAppearance
         hudPanel.contentView = host
         hudPanel.alphaValue = 1.0
 
         self.panel = hudPanel
         hudPanel.orderFrontRegardless()
 
-        // Trigger SwiftUI spring entrance + one-shot radiant icon medallion pulse + progress bar depletion
         DispatchQueue.main.async { [weak state] in
             guard let state else { return }
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.78)) {
+            withAnimation(.easeOut(duration: 0.16)) {
                 state.isPresented = true
-            }
-            withAnimation(.easeOut(duration: 0.52)) {
-                state.pulseExpanded = true
-            }
-            withAnimation(.linear(duration: effectiveDuration)) {
-                state.progress = 0.0
             }
         }
 
@@ -269,15 +251,8 @@ public final class FeedbackToastHUD {
         if hovering {
             dismissTask?.cancel()
             dismissTask = nil
-            withAnimation(.easeOut(duration: 0.15)) {
-                state.progress = 1.0
-            }
         } else {
-            let resumeDuration = max(1.6, activeDismissDuration * 0.55)
-            withAnimation(.linear(duration: resumeDuration)) {
-                state.progress = 0.0
-            }
-            scheduleAutoDismiss(after: resumeDuration)
+            scheduleAutoDismiss(after: max(1.4, activeDismissDuration * 0.5))
         }
     }
 
@@ -294,13 +269,13 @@ public final class FeedbackToastHUD {
         guard let activePanel = panel, !isDismissing else { return }
         isDismissing = true
         if let state = presentationState {
-            withAnimation(.easeIn(duration: 0.20)) {
+            withAnimation(.easeIn(duration: 0.14)) {
                 state.isPresented = false
             }
         }
         dismissTask?.cancel()
         dismissTask = Task { @MainActor [weak self, weak activePanel] in
-            try? await Task.sleep(for: .milliseconds(220))
+            try? await Task.sleep(for: .milliseconds(160))
             guard !Task.isCancelled, let self, let activePanel, self.panel === activePanel else { return }
             self.dismissImmediately()
         }
@@ -312,7 +287,6 @@ private struct ToastHUDContainerView: View {
     let message: String
     let tone: FeedbackToastTone
     let isTopDocked: Bool
-    let duration: TimeInterval
     let actionTitle: String?
     let onAction: (@MainActor () -> Void)?
     let state: ToastPresentationState
@@ -339,6 +313,7 @@ private struct ToastHUDContainerView: View {
     }
 }
 
+/// Restrained native macOS HUD pill: plain SF Symbol + crisp label + optional flat action button.
 private struct ToastPillView: View {
     let symbol: String
     let message: String
@@ -349,212 +324,52 @@ private struct ToastPillView: View {
     let state: ToastPresentationState
     let onHoverChanged: @MainActor (Bool) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var isActionHovered: Bool = false
 
-    private var isDark: Bool { colorScheme == .dark }
-
-    private var themeTokens: FurlrThemeTokens {
-        FeatureRegistry.shared.themePalette.tokens(for: colorScheme)
-    }
-
-    /// Clean inner symbol rendered inside the circular semantic medallion.
-    private var medallionSymbol: String {
-        switch symbol {
-        case "checkmark.circle.fill", "checkmark.circle":
-            return "checkmark"
-        case "info.circle.fill", "info.circle":
-            return "info"
-        case "exclamationmark.circle", "exclamationmark.circle.fill":
-            return "exclamationmark"
-        case "exclamationmark.triangle":
-            return "exclamationmark.triangle.fill"
-        default:
-            return symbol
-        }
-    }
-
-    private var medallionSymbolSize: CGFloat {
-        switch medallionSymbol {
-        case "checkmark", "info", "exclamationmark":
-            return 13.0
-        case "exclamationmark.triangle.fill":
-            return 12.0
-        default:
-            return 12.5
-        }
-    }
-
-    private var toneGradientColors: [Color] {
+    private var iconColor: Color {
         switch tone {
         case .success:
-            return [themeTokens.accentSecondary, themeTokens.accentFill]
+            return Color(nsColor: .systemGreen)
         case .info:
-            return [
-                themeTokens.accent.opacity(isDark ? 0.26 : 0.16),
-                themeTokens.accentFill.opacity(isDark ? 0.18 : 0.10)
-            ]
+            return AppTheme.accent
         case .warning:
-            return isDark
-                ? [Color(red: 0.96, green: 0.69, blue: 0.25), Color(red: 0.80, green: 0.50, blue: 0.10)]
-                : [Color(red: 0.88, green: 0.56, blue: 0.12), Color(red: 0.72, green: 0.41, blue: 0.06)]
+            return Color(nsColor: .systemOrange)
         case .error:
-            return isDark
-                ? [Color(red: 0.94, green: 0.38, blue: 0.48), Color(red: 0.76, green: 0.20, blue: 0.31)]
-                : [Color(red: 0.84, green: 0.22, blue: 0.33), Color(red: 0.68, green: 0.13, blue: 0.24)]
-        }
-    }
-
-    private var toneAccent: Color {
-        switch tone {
-        case .success, .info:
-            return themeTokens.accent
-        case .warning:
-            return isDark
-                ? Color(red: 0.98, green: 0.72, blue: 0.30)
-                : Color(red: 0.80, green: 0.48, blue: 0.08)
-        case .error:
-            return isDark
-                ? Color(red: 0.96, green: 0.44, blue: 0.53)
-                : Color(red: 0.78, green: 0.18, blue: 0.29)
-        }
-    }
-
-    private var medallionGlyphColor: Color {
-        tone == .info ? themeTokens.accent : Color.white
-    }
-
-    private var medallionStrokeColor: Color {
-        tone == .info
-            ? themeTokens.accent.opacity(isDark ? 0.55 : 0.38)
-            : Color.white.opacity(isDark ? 0.30 : 0.45)
-    }
-
-    private var surfaceVeil: LinearGradient {
-        if isDark {
-            return LinearGradient(
-                colors: [
-                    Color(red: 0.145, green: 0.130, blue: 0.195).opacity(0.68),
-                    Color(red: 0.085, green: 0.078, blue: 0.120).opacity(0.76)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        } else {
-            return LinearGradient(
-                colors: [
-                    Color.white.opacity(0.74),
-                    Color(red: 0.968, green: 0.962, blue: 0.988).opacity(0.64)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-    }
-
-    private var borderGradient: LinearGradient {
-        if isDark {
-            return LinearGradient(
-                colors: [
-                    Color.white.opacity(0.32),
-                    toneAccent.opacity(0.50),
-                    Color.white.opacity(0.10)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        } else {
-            return LinearGradient(
-                colors: [
-                    Color.white.opacity(0.96),
-                    toneAccent.opacity(0.36),
-                    Color.black.opacity(0.11)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            return Color(nsColor: .systemRed)
         }
     }
 
     var body: some View {
-        let capsuleShape = Capsule(style: .continuous)
-
-        HStack(spacing: 11) {
-            // Luminous circular status medallion with one-shot entrance pulse ring
-            ZStack {
-                Circle()
-                    .strokeBorder(toneAccent.opacity(state.pulseExpanded ? 0.0 : (isDark ? 0.65 : 0.50)), lineWidth: 1.8)
-                    .frame(width: 28, height: 28)
-                    .scaleEffect(state.pulseExpanded ? 1.68 : 0.92)
-
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: toneGradientColors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 28, height: 28)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(medallionStrokeColor, lineWidth: 0.75)
-                    )
-                    .shadow(
-                        color: toneAccent.opacity(tone == .info ? (isDark ? 0.22 : 0.12) : (isDark ? 0.46 : 0.32)),
-                        radius: 6,
-                        x: 0,
-                        y: 2
-                    )
-
-                Image(systemName: medallionSymbol)
-                    .font(.system(size: medallionSymbolSize, weight: .bold))
-                    .foregroundStyle(medallionGlyphColor)
-                    .shadow(color: tone == .info ? .clear : Color.black.opacity(0.18), radius: 1, x: 0, y: 0.5)
-            }
-            .frame(width: 28, height: 28)
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(iconColor)
 
             Text(message)
-                .font(.system(size: 13.5, weight: .semibold))
-                .tracking(-0.1)
-                .foregroundStyle(.primary)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(AppTheme.textPrimary)
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             if let actionTitle, let onAction {
                 Rectangle()
-                    .fill(Color.primary.opacity(isDark ? 0.16 : 0.12))
-                    .frame(width: 0.5, height: 18)
+                    .fill(AppTheme.floatingGlassBorder)
+                    .frame(width: 0.5, height: 15)
                     .padding(.horizontal, 1)
 
                 Button {
                     onAction()
                 } label: {
-                    HStack(spacing: 3.5) {
-                        Text(actionTitle)
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .bold))
-                    }
-                    .foregroundStyle(isActionHovered ? Color.white : themeTokens.accent)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(
-                                isActionHovered
-                                    ? themeTokens.accentFill
-                                    : themeTokens.accent.opacity(isDark ? 0.18 : 0.12)
-                            )
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(
-                                themeTokens.accent.opacity(isActionHovered ? 0.0 : (isDark ? 0.36 : 0.24)),
-                                lineWidth: 0.75
-                            )
-                    )
-                    .contentShape(Capsule())
+                    Text(actionTitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(isActionHovered ? Color.white : AppTheme.accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isActionHovered ? AppTheme.accentFill : AppTheme.subtleChipFill)
+                        )
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .overlay(
@@ -564,92 +379,13 @@ private struct ToastPillView: View {
                 )
             }
         }
-        .padding(.leading, 10)
-        .padding(.trailing, actionTitle != nil ? 10 : 18)
-        .padding(.vertical, 9)
-        .frame(minWidth: 156, maxWidth: 520)
-        .background {
-            ZStack {
-                capsuleShape
-                    .fill(isDark ? .ultraThickMaterial : .thickMaterial)
-                capsuleShape
-                    .fill(surfaceVeil)
-                // Subtle leading semantic radiance wash
-                capsuleShape
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                toneAccent.opacity(isDark ? 0.16 : 0.09),
-                                Color.clear
-                            ],
-                            startPoint: .leading,
-                            endPoint: .center
-                        )
-                    )
-                // Subtle top glass specular sheen
-                capsuleShape
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isDark ? 0.10 : 0.50),
-                                Color.clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .center
-                        )
-                    )
-            }
-        }
-        .overlay(alignment: .bottom) {
-            // Subtle auto-dismiss cadence bar inset neatly along the capsule base
-            GeometryReader { geo in
-                let trackWidth = max(24, geo.size.width - 42)
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(toneAccent.opacity(isDark ? 0.16 : 0.12))
-                        .frame(width: trackWidth, height: 2)
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [toneAccent, themeTokens.accentSecondary],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: trackWidth, height: 2)
-                        .scaleEffect(x: max(0.001, state.progress), y: 1.0, anchor: .leading)
-                }
-                .frame(width: geo.size.width, height: 2, alignment: .center)
-            }
-            .frame(height: 2)
-            .padding(.bottom, 2.5)
-            .allowsHitTesting(false)
-        }
-        .clipShape(capsuleShape)
-        .overlay(
-            capsuleShape
-                .strokeBorder(borderGradient, lineWidth: 1.0)
-        )
-        .shadow(
-            color: toneAccent.opacity(isDark ? 0.24 : 0.16),
-            radius: 18,
-            x: 0,
-            y: 7
-        )
-        .shadow(
-            color: Color.black.opacity(isDark ? 0.48 : 0.16),
-            radius: 14,
-            x: 0,
-            y: 6
-        )
-        .shadow(
-            color: Color.black.opacity(isDark ? 0.28 : 0.08),
-            radius: 3,
-            x: 0,
-            y: 1.5
-        )
-        .scaleEffect(state.isPresented ? 1.0 : 0.92)
-        .offset(y: state.isPresented ? 0 : (isTopDocked ? -12 : 4))
+        .padding(.leading, 12)
+        .padding(.trailing, actionTitle != nil ? 8 : 14)
+        .padding(.vertical, 8)
+        .frame(minWidth: 136, maxWidth: 500)
+        .furlrFloatingCapsuleGlass()
+        .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
+        .offset(y: state.isPresented ? 0 : (isTopDocked ? -5 : 3))
         .opacity(state.isPresented ? 1.0 : 0.0)
         .overlay {
             if actionTitle != nil {
@@ -694,6 +430,7 @@ public final class OCRTextPreviewWindowController {
         panel.styleMask = [.titled, .closable, .resizable]
         panel.setContentSize(NSSize(width: 460, height: 320))
         panel.minSize = NSSize(width: 320, height: 200)
+        panel.appearance = AppTheme.appearanceMode.nsAppearance
         panel.center()
         panel.isReleasedWhenClosed = false
         self.window = panel
@@ -722,6 +459,7 @@ private struct OCRTextPreviewSheetView: View {
             ScrollView {
                 Text(text)
                     .font(.system(size: 13))
+                    .foregroundStyle(AppTheme.textPrimary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)

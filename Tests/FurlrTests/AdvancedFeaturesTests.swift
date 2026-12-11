@@ -388,7 +388,7 @@ struct AdvancedFeaturesTests {
         let callout = try #require(doc.selectedItem)
         #expect(callout.textStyle == .callout)
         let tail = try #require(callout.calloutTailPoint)
-        #expect(callout.controlHandles.contains { $0.handle == .calloutTail })
+        #expect(callout.controlHandles.contains { $0.0 == .calloutTail })
 
         // Drag callout tail independently
         let draggedTail = callout.applyingHandleDrag(.calloutTail, delta: CGSize(width: -30, height: -20), clampedTo: bounds)

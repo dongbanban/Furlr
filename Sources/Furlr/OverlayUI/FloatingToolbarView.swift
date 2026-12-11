@@ -26,12 +26,65 @@ public struct ToolbarLayoutDescriptor: Equatable, Sendable {
         self.showsUndoRedo = showsUndoRedo
     }
 
+    public static let singleRowItemThreshold: Int = 12
+
     public var isPureBaseline: Bool {
         annotationTools.isEmpty
             && !showsPalette
             && !showsScrollCapture
             && actionPlugins.isEmpty
             && !showsUndoRedo
+    }
+
+    public var hasAnnotationGroup: Bool {
+        !annotationTools.isEmpty || showsPalette
+    }
+
+    public var hasCaptureIntelligenceGroup: Bool {
+        showsScrollCapture || !actionPlugins.isEmpty
+    }
+
+    /// Total visible icon controls rendered by the floating toolbar.
+    public func totalItemCount(includesSaveButton: Bool) -> Int {
+        let pointerCount = (showsPointer && !annotationTools.isEmpty) ? 1 : 0
+        let paletteCount = showsPalette ? 1 : 0
+        let scrollCount = showsScrollCapture ? 1 : 0
+        let historyCount = showsUndoRedo ? 2 : 0
+        let saveCount = includesSaveButton ? 1 : 0
+        let baselineConfirmCancel = 2
+        return pointerCount
+            + annotationTools.count
+            + paletteCount
+            + scrollCount
+            + actionPlugins.count
+            + historyCount
+            + saveCount
+            + baselineConfirmCancel
+    }
+
+    /// Estimated single-row width in points based on uniform `28pt` icon controls, spacing, and dividers.
+    public func estimatedSingleRowWidth(includesSaveButton: Bool) -> CGFloat {
+        let count = totalItemCount(includesSaveButton: includesSaveButton)
+        let dividerCount = (hasAnnotationGroup && hasCaptureIntelligenceGroup ? 1 : 0)
+            + ((hasAnnotationGroup || hasCaptureIntelligenceGroup) ? 1 : 0)
+        return CGFloat(count) * (AppIconButtonMetrics.width + 2.0)
+            + CGFloat(dividerCount) * 11.0
+            + 16.0
+    }
+
+    /// Automatically wraps into a compact, balanced two-row dock whenever enabled plugins exceed
+    /// the single-row comfort budget or available `maxWidth`, keeping toolbar width restrained.
+    public func usesTwoRowLayout(includesSaveButton: Bool, maxWidth: CGFloat? = nil) -> Bool {
+        guard hasAnnotationGroup || hasCaptureIntelligenceGroup else {
+            return false
+        }
+        if totalItemCount(includesSaveButton: includesSaveButton) > Self.singleRowItemThreshold {
+            return true
+        }
+        if let maxWidth, estimatedSingleRowWidth(includesSaveButton: includesSaveButton) > maxWidth {
+            return true
+        }
+        return false
     }
 
     @MainActor
@@ -63,7 +116,6 @@ public struct FloatingToolbarActions {
     public var onSelectStrokeWidth: (StrokeWidthPreset) -> Void
     public var onSelectFontSize: (CGFloat) -> Void
     public var onSelectTextStyle: (TextAnnotationStyle) -> Void
-    public var onSelectBackdropPreset: (BackdropPreset) -> Void
     public var onTriggerScrollCapture: () -> Void
     public var onTriggerActionPlugin: (PluggableFeature) -> Void
     public var onSaveToFile: ((ImageExportFormat) -> Void)?
@@ -79,7 +131,6 @@ public struct FloatingToolbarActions {
         onSelectStrokeWidth: @escaping (StrokeWidthPreset) -> Void = { _ in },
         onSelectFontSize: @escaping (CGFloat) -> Void = { _ in },
         onSelectTextStyle: @escaping (TextAnnotationStyle) -> Void = { _ in },
-        onSelectBackdropPreset: @escaping (BackdropPreset) -> Void = { _ in },
         onTriggerScrollCapture: @escaping () -> Void = {},
         onTriggerActionPlugin: @escaping (PluggableFeature) -> Void = { _ in },
         onSaveToFile: ((ImageExportFormat) -> Void)? = nil,
@@ -94,7 +145,6 @@ public struct FloatingToolbarActions {
         self.onSelectStrokeWidth = onSelectStrokeWidth
         self.onSelectFontSize = onSelectFontSize
         self.onSelectTextStyle = onSelectTextStyle
-        self.onSelectBackdropPreset = onSelectBackdropPreset
         self.onTriggerScrollCapture = onTriggerScrollCapture
         self.onTriggerActionPlugin = onTriggerActionPlugin
         self.onSaveToFile = onSaveToFile
@@ -106,9 +156,9 @@ public struct FloatingToolbarActions {
     }
 }
 
-/// Single-row native macOS HIG floating toolbar dynamically driven by `FeatureRegistry`.
-/// Organizes all enabled actions into three balanced groups on a single frosted capsule
-/// with uniform `28×28pt` icon-only buttons and instant floating hover tooltips.
+/// Adaptive native macOS HIG floating toolbar dynamically driven by `FeatureRegistry`.
+/// Stays a sleek single-row capsule for lean configurations and automatically transitions to a
+/// balanced, flush-aligned two-row compact dock when many plugins are enabled so width stays restrained.
 public struct FloatingToolbarView: View {
     public let registry: FeatureRegistry
     public let activeTool: ActiveTool
@@ -116,7 +166,6 @@ public struct FloatingToolbarView: View {
     public let activeStrokeWidth: StrokeWidthPreset
     public let activeFontSize: CGFloat
     public let activeTextStyle: TextAnnotationStyle
-    public let activeBackdropPreset: BackdropPreset
     public let canUndo: Bool
     public let canRedo: Bool
     public let activePluginFeatures: Set<PluggableFeature>
@@ -131,9 +180,7 @@ public struct FloatingToolbarView: View {
     public let actions: FloatingToolbarActions
 
     @State private var showStylePopover: Bool = false
-    @State private var showBackdropPopover: Bool = false
     @State private var isStyleHovered: Bool = false
-    @State private var isBackdropHovered: Bool = false
 
     public init(
         registry: FeatureRegistry,
@@ -142,7 +189,6 @@ public struct FloatingToolbarView: View {
         activeStrokeWidth: StrokeWidthPreset = .medium,
         activeFontSize: CGFloat = 16.0,
         activeTextStyle: TextAnnotationStyle = .plain,
-        activeBackdropPreset: BackdropPreset = .studioMist,
         canUndo: Bool = false,
         canRedo: Bool = false,
         activePluginFeatures: Set<PluggableFeature> = [],
@@ -162,7 +208,6 @@ public struct FloatingToolbarView: View {
         self.activeStrokeWidth = activeStrokeWidth
         self.activeFontSize = activeFontSize
         self.activeTextStyle = activeTextStyle
-        self.activeBackdropPreset = activeBackdropPreset
         self.canUndo = canUndo
         self.canRedo = canRedo
         self.activePluginFeatures = activePluginFeatures
@@ -185,135 +230,230 @@ public struct FloatingToolbarView: View {
             hideActionPlugins: hideActionPlugins,
             disabledActionPlugins: disabledActionPlugins
         )
-        let hasAnnotationGroup = !layout.annotationTools.isEmpty || layout.showsPalette
-        let hasCaptureIntelligenceGroup = layout.showsScrollCapture || !layout.actionPlugins.isEmpty
+        let includesSave = actions.onSaveToFile != nil
+        let isTwoRow = layout.usesTwoRowLayout(includesSaveButton: includesSave, maxWidth: maxWidth)
+
+        Group {
+            if isTwoRow {
+                twoRowToolbarBody(layout: layout)
+            } else {
+                singleRowToolbarBody(layout: layout)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, isTwoRow ? 6 : 5)
+        .furlrFloatingGlass(cornerRadius: 11)
+        .shadow(color: Color.black.opacity(0.20), radius: 8, x: 0, y: 3)
+        .fixedSize()
+        .animation(.easeOut(duration: 0.14), value: layout)
+        .furlrThemed(registry: registry)
+    }
+
+    @ViewBuilder
+    private func singleRowToolbarBody(layout: ToolbarLayoutDescriptor) -> some View {
+        let hasAnnotationGroup = layout.hasAnnotationGroup
+        let hasCaptureIntelligenceGroup = layout.hasCaptureIntelligenceGroup
 
         HStack(spacing: 3) {
-            // Group 1: Annotation tools + unified Color/RGB/Stroke/Font Style trigger
             if hasAnnotationGroup {
-                HStack(spacing: 2) {
-                    if layout.showsPointer, !layout.annotationTools.isEmpty {
-                        UniformIconButton(
-                            symbol: "cursorarrow",
-                            tooltipTitle: "指针选择",
-                            isSelected: activeTool == .pointer
-                        ) {
-                            actions.onSelectTool(.pointer)
-                        }
-                    }
-
-                    ForEach(layout.annotationTools) { feature in
-                        let shortcutHint = feature.shortcutKey.map { " (\($0.uppercased()))" } ?? ""
-                        UniformIconButton(
-                            symbol: feature.symbolName,
-                            tooltipTitle: "\(feature.title)\(shortcutHint)",
-                            tooltipDetail: activeTool == .feature(feature) ? "再次点击退出当前标注工具" : nil,
-                            isSelected: activeTool == .feature(feature)
-                        ) {
-                            let next: ActiveTool = (activeTool == .feature(feature)) ? .pointer : .feature(feature)
-                            actions.onSelectTool(next)
-                        }
-                    }
-
-                    if layout.showsPalette {
-                        unifiedStyleTriggerButton
-                    }
-                }
+                annotationToolsGroup(layout: layout)
             }
 
-            // Group 2: Scroll capture + Action & AI plugins
             if hasCaptureIntelligenceGroup {
                 if hasAnnotationGroup {
                     toolbarDivider
                 }
-                HStack(spacing: 2) {
-                    if layout.showsScrollCapture {
-                        UniformIconButton(
-                            symbol: PluggableFeature.scrollCapture.symbolName,
-                            tooltipTitle: "手动纵向长截屏 (S)",
-                            isSelected: activePluginFeatures.contains(.scrollCapture)
-                        ) {
-                            actions.onTriggerScrollCapture()
-                        }
-                    }
-
-                    ForEach(layout.actionPlugins) { plugin in
-                        if plugin == .backdrop {
-                            backdropPluginButton
-                        } else {
-                            let shortcutHint = plugin.shortcutKey.map { " (\($0.uppercased()))" } ?? ""
-                            UniformIconButton(
-                                symbol: plugin.symbolName,
-                                tooltipTitle: "\(plugin.title)\(shortcutHint)",
-                                isSelected: activePluginFeatures.contains(plugin)
-                            ) {
-                                actions.onTriggerActionPlugin(plugin)
-                            }
-                        }
-                    }
-                }
+                captureAndPluginsGroup(layout: layout)
             }
 
-            // Group 3: Undo / Redo / Multi-format Export / Cancel / Confirm
             if hasAnnotationGroup || hasCaptureIntelligenceGroup {
                 toolbarDivider
             }
+
             HStack(spacing: 2) {
                 if layout.showsUndoRedo {
-                    UniformIconButton(
-                        symbol: "arrow.uturn.backward",
-                        tooltipTitle: "撤销 (⌘Z)",
-                        isDisabled: !isPreviewMode && !canUndo
-                    ) {
-                        actions.onUndo()
-                    }
-
-                    UniformIconButton(
-                        symbol: "arrow.uturn.forward",
-                        tooltipTitle: "重做 (⇧⌘Z)",
-                        isDisabled: !isPreviewMode && !canRedo
-                    ) {
-                        actions.onRedo()
-                    }
+                    undoRedoButtons
                 }
+                outputConfirmButtons
+            }
+        }
+    }
 
-                if let onSaveToFile = actions.onSaveToFile {
-                    HoverSaveFormatButton(
-                        isPreviewMode: isPreviewMode,
-                        onSelectFormat: { format in
-                            onSaveToFile(format)
+    /// Balanced two-row dock keeping total toolbar width compact (~320–420pt even with all plugins enabled):
+    /// - When both annotation & plugin groups exist:
+    ///   Top row: Annotation tools + Style (left) | Undo / Redo (right)
+    ///   Bottom row: Scroll capture + Action/AI plugins (left) | Save / Cancel / Confirm (right)
+    /// - When only one group exists:
+    ///   Top row: Active tool/plugin group
+    ///   Bottom row: Undo / Redo (left) | Save / Cancel / Confirm (right)
+    @ViewBuilder
+    private func twoRowToolbarBody(layout: ToolbarLayoutDescriptor) -> some View {
+        let hasBothGroups = layout.hasAnnotationGroup && layout.hasCaptureIntelligenceGroup
+
+        VStack(alignment: .leading, spacing: 5) {
+            if hasBothGroups {
+                // Top Row: Drawing / Annotation tools + Style | Undo / Redo
+                HStack(spacing: 3) {
+                    annotationToolsGroup(layout: layout)
+                    if layout.showsUndoRedo {
+                        Spacer(minLength: 10)
+                        toolbarDivider
+                        HStack(spacing: 2) {
+                            undoRedoButtons
                         }
-                    )
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                 }
 
-                UniformIconButton(
-                    symbol: "xmark",
-                    tooltipTitle: cancelTooltip,
-                    tone: .destructive
-                ) {
-                    actions.onCancel()
+                horizontalRowDivider
+
+                // Bottom Row: Capture / Intelligence plugins | Save / Cancel / Confirm
+                HStack(spacing: 3) {
+                    captureAndPluginsGroup(layout: layout)
+                    Spacer(minLength: 10)
+                    toolbarDivider
+                    HStack(spacing: 2) {
+                        outputConfirmButtons
+                    }
+                }
+            } else {
+                // Single large group on Top Row, History + Output cleanly balanced on Bottom Row
+                HStack(spacing: 3) {
+                    if layout.hasAnnotationGroup {
+                        annotationToolsGroup(layout: layout)
+                    } else if layout.hasCaptureIntelligenceGroup {
+                        captureAndPluginsGroup(layout: layout)
+                    }
+                    Spacer(minLength: 0)
                 }
 
-                UniformIconButton(
-                    symbol: "checkmark",
-                    tooltipTitle: confirmTooltip,
-                    tone: .accentProminent
-                ) {
-                    actions.onConfirm()
+                horizontalRowDivider
+
+                HStack(spacing: 3) {
+                    if layout.showsUndoRedo {
+                        HStack(spacing: 2) {
+                            undoRedoButtons
+                        }
+                    }
+                    Spacer(minLength: 10)
+                    HStack(spacing: 2) {
+                        outputConfirmButtons
+                    }
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
-        .fixedSize()
-        .animation(.easeOut(duration: 0.14), value: layout)
-        .furlrThemed(registry: registry)
+    }
+
+    @ViewBuilder
+    private func annotationToolsGroup(layout: ToolbarLayoutDescriptor) -> some View {
+        HStack(spacing: 2) {
+            if layout.showsPointer, !layout.annotationTools.isEmpty {
+                UniformIconButton(
+                    symbol: "cursorarrow",
+                    tooltipTitle: "指针选择",
+                    isSelected: activeTool == .pointer
+                ) {
+                    actions.onSelectTool(.pointer)
+                }
+            }
+
+            ForEach(layout.annotationTools) { feature in
+                let shortcutHint = feature.shortcutKey.map { " (\($0.uppercased()))" } ?? ""
+                UniformIconButton(
+                    symbol: feature.symbolName,
+                    tooltipTitle: "\(feature.title)\(shortcutHint)",
+                    tooltipDetail: activeTool == .feature(feature) ? "再次点击退出当前标注工具" : nil,
+                    isSelected: activeTool == .feature(feature)
+                ) {
+                    let next: ActiveTool = (activeTool == .feature(feature)) ? .pointer : .feature(feature)
+                    actions.onSelectTool(next)
+                }
+            }
+
+            if layout.showsPalette {
+                unifiedStyleTriggerButton
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func captureAndPluginsGroup(layout: ToolbarLayoutDescriptor) -> some View {
+        HStack(spacing: 2) {
+            if layout.showsScrollCapture {
+                UniformIconButton(
+                    symbol: PluggableFeature.scrollCapture.symbolName,
+                    tooltipTitle: "手动纵向长截屏 (S)",
+                    isSelected: activePluginFeatures.contains(.scrollCapture)
+                ) {
+                    actions.onTriggerScrollCapture()
+                }
+            }
+
+            ForEach(layout.actionPlugins) { plugin in
+                let shortcutHint = plugin.shortcutKey.map { " (\($0.uppercased()))" } ?? ""
+                UniformIconButton(
+                    symbol: plugin.symbolName,
+                    tooltipTitle: "\(plugin.title)\(shortcutHint)",
+                    isSelected: activePluginFeatures.contains(plugin)
+                ) {
+                    actions.onTriggerActionPlugin(plugin)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var undoRedoButtons: some View {
+        UniformIconButton(
+            symbol: "arrow.uturn.backward",
+            tooltipTitle: "撤销 (⌘Z)",
+            isDisabled: !isPreviewMode && !canUndo
+        ) {
+            actions.onUndo()
+        }
+
+        UniformIconButton(
+            symbol: "arrow.uturn.forward",
+            tooltipTitle: "重做 (⇧⌘Z)",
+            isDisabled: !isPreviewMode && !canRedo
+        ) {
+            actions.onRedo()
+        }
+    }
+
+    @ViewBuilder
+    private var outputConfirmButtons: some View {
+        if let onSaveToFile = actions.onSaveToFile {
+            HoverSaveFormatButton(
+                isPreviewMode: isPreviewMode,
+                onSelectFormat: { format in
+                    onSaveToFile(format)
+                }
+            )
+        }
+
+        UniformIconButton(
+            symbol: "xmark",
+            tooltipTitle: cancelTooltip,
+            tone: .destructive
+        ) {
+            actions.onCancel()
+        }
+
+        UniformIconButton(
+            symbol: "checkmark",
+            tooltipTitle: confirmTooltip,
+            tone: .accentProminent
+        ) {
+            actions.onConfirm()
+        }
+    }
+
+    private var horizontalRowDivider: some View {
+        Rectangle()
+            .fill(AppTheme.floatingGlassBorder)
+            .frame(height: 0.5)
     }
 
     // MARK: - Unified Color (Presets + Free RGB), Stroke Width & Live 12–32px Font Size Popover
@@ -340,7 +480,7 @@ public struct FloatingToolbarView: View {
                 RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
                     .fill(
                         showStylePopover
-                            ? registry.themePalette.accentColor.opacity(0.16)
+                            ? AppTheme.accent.opacity(0.14)
                             : (isStyleHovered ? Color.primary.opacity(0.08) : Color.clear)
                     )
             )
@@ -371,11 +511,11 @@ public struct FloatingToolbarView: View {
                 HStack {
                     Text("标注颜色")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
                     Text(activeColor.hexString)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
 
                 HStack(spacing: 4) {
@@ -390,7 +530,7 @@ public struct FloatingToolbarView: View {
                                 .overlay(
                                     Circle()
                                         .strokeBorder(
-                                            isSelected ? registry.themePalette.accentColor : Color.primary.opacity(0.22),
+                                            isSelected ? AppTheme.accent : Color.primary.opacity(0.22),
                                             lineWidth: isSelected ? 2.0 : 0.75
                                         )
                                 )
@@ -412,7 +552,7 @@ public struct FloatingToolbarView: View {
                 HStack {
                     Text("RGB 自由取色")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
                     ColorPicker(
                         "",
@@ -448,7 +588,7 @@ public struct FloatingToolbarView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("线条粗细")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.textSecondary)
                 HStack(spacing: 6) {
                     ForEach(StrokeWidthPreset.allCases) { preset in
                         let selected = activeStrokeWidth == preset
@@ -457,17 +597,17 @@ public struct FloatingToolbarView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Capsule()
-                                    .fill(selected ? registry.themePalette.accentColor : Color.primary)
+                                    .fill(selected ? AppTheme.accent : AppTheme.textPrimary)
                                     .frame(width: 16, height: preset.lineWidth)
                                 Text(preset.title)
                                     .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                                    .foregroundStyle(selected ? registry.themePalette.accentColor : Color.primary)
+                                    .foregroundStyle(selected ? AppTheme.accent : AppTheme.textPrimary)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(selected ? registry.themePalette.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                                    .fill(selected ? AppTheme.accent.opacity(0.14) : AppTheme.subtleChipFill)
                             )
                         }
                         .buttonStyle(.plain)
@@ -485,17 +625,17 @@ public struct FloatingToolbarView: View {
                 HStack {
                     Text("文字字号")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
                     Text("\(Int(clampedFont.rounded())) px")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(AppTheme.textPrimary)
                 }
 
                 HStack(spacing: 6) {
                     Text("12")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                     Slider(
                         value: Binding(
                             get: { clampedFont },
@@ -505,7 +645,7 @@ public struct FloatingToolbarView: View {
                     )
                     Text("32")
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
             }
 
@@ -515,7 +655,7 @@ public struct FloatingToolbarView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("文字外观")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.textSecondary)
                 HStack(spacing: 6) {
                     ForEach(TextAnnotationStyle.allCases) { style in
                         let selected = activeTextStyle == style
@@ -524,12 +664,12 @@ public struct FloatingToolbarView: View {
                         } label: {
                             Text(style.shortTitle)
                                 .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? registry.themePalette.accentColor : Color.primary)
+                                .foregroundStyle(selected ? AppTheme.accent : AppTheme.textPrimary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 5)
                                 .background(
                                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(selected ? registry.themePalette.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                                        .fill(selected ? AppTheme.accent.opacity(0.14) : AppTheme.subtleChipFill)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -568,108 +708,14 @@ public struct FloatingToolbarView: View {
             .tint(tint)
             Text("\(value)")
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.textSecondary)
                 .frame(width: 26, alignment: .trailing)
-        }
-    }
-
-    // MARK: - Backdrop Preset Popover Button
-
-    private var backdropPluginButton: some View {
-        let isActive = activePluginFeatures.contains(.backdrop)
-        return Button {
-            if !isPreviewMode {
-                FloatingHoverTooltipManager.shared.hide()
-                HoverSaveFormatMenuManager.shared.dismissImmediately()
-                showBackdropPopover.toggle()
-            }
-        } label: {
-            Image(systemName: PluggableFeature.backdrop.symbolName)
-                .font(.system(size: AppIconButtonMetrics.symbolSize, weight: .medium))
-                .foregroundStyle(isActive ? registry.themePalette.accentColor : Color.primary)
-                .frame(width: AppIconButtonMetrics.width, height: AppIconButtonMetrics.height)
-                .background(
-                    RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
-                        .fill(
-                            isActive
-                                ? registry.themePalette.accentColor.opacity(0.16)
-                                : (isBackdropHovered ? Color.primary.opacity(0.08) : Color.clear)
-                        )
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .overlay(
-            AlwaysActiveHoverDetector(
-                tooltipTitle: "窗口磁吸与渐变衬底 (B)",
-                tooltipDetail: isActive ? "已启用「\(activeBackdropPreset.title)」· 点击切换风格" : "点击选择圆角渐变衬底风格"
-            ) { hovering in
-                isBackdropHovered = hovering
-            }
-        )
-        .popover(isPresented: $showBackdropPopover, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("渐变圆角衬底")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Toggle("", isOn: Binding(
-                        get: { activePluginFeatures.contains(.backdrop) },
-                        set: { desired in
-                            if desired != activePluginFeatures.contains(.backdrop) {
-                                actions.onTriggerActionPlugin(.backdrop)
-                            }
-                        }
-                    ))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .controlSize(.mini)
-                }
-
-                HStack(spacing: 8) {
-                    ForEach(BackdropPreset.allCases) { preset in
-                        let selected = activeBackdropPreset == preset
-                        let colors = preset.gradientColors
-                        Button {
-                            actions.onSelectBackdropPreset(preset)
-                            if !activePluginFeatures.contains(.backdrop) {
-                                actions.onTriggerActionPlugin(.backdrop)
-                            }
-                        } label: {
-                            VStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [Color(cgColor: colors.top), Color(cgColor: colors.bottom)],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .frame(width: 44, height: 28)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .strokeBorder(selected ? registry.themePalette.accentColor : Color.primary.opacity(0.18), lineWidth: selected ? 2 : 0.5)
-                                    )
-                                Text(preset.title)
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(selected ? registry.themePalette.accentColor : Color.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .overlay(
-                            AlwaysActiveHoverDetector(tooltipTitle: "衬底风格：\(preset.title)") { _ in }
-                        )
-                    }
-                }
-            }
-            .padding(12)
-            .furlrThemed(registry: registry)
         }
     }
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.14))
+            .fill(AppTheme.floatingGlassBorder)
             .frame(width: 0.5, height: 16)
             .padding(.horizontal, 2)
     }

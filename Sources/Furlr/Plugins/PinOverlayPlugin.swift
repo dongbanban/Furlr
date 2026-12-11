@@ -508,18 +508,18 @@ private final class PinContainerView: NSView {
         // Grab handle icon (SF Symbol `line.3.horizontal`)
         let grabIcon = NSImageView()
         grabIcon.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "可拖动")
-        grabIcon.contentTintColor = .secondaryLabelColor
+        grabIcon.contentTintColor = AppTheme.textSecondaryNSColor
         grabIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
         grabIcon.translatesAutoresizingMaskIntoConstraints = false
 
         dragHintLabel.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        dragHintLabel.textColor = .secondaryLabelColor
+        dragHintLabel.textColor = AppTheme.textSecondaryNSColor
         dragHintLabel.lineBreakMode = .byTruncatingTail
         dragHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         dragHintLabel.translatesAutoresizingMaskIntoConstraints = false
 
         opacityLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
-        opacityLabel.textColor = .tertiaryLabelColor
+        opacityLabel.textColor = AppTheme.textTertiaryNSColor
         opacityLabel.isHidden = true
         opacityLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -563,7 +563,7 @@ private final class PinContainerView: NSView {
         button.isBordered = false
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)
         button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
-        button.contentTintColor = .secondaryLabelColor
+        button.contentTintColor = AppTheme.textSecondaryNSColor
         button.toolTip = tooltip
         button.target = self
         button.action = action

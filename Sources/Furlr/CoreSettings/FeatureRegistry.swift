@@ -25,7 +25,6 @@ public final class FeatureRegistry {
         static let highlightMode = "furlr.highlightMode.v1"
         static let mosaicPixelScale = "furlr.mosaicPixelScale.v1"
         static let mosaicStyle = "furlr.mosaicStyle.v1"
-        static let backdropPreset = "furlr.backdropPreset.v1"
         static let smartRedactIncludeFaces = "furlr.smartRedactIncludeFaces.v1"
         static let watermarkText = "furlr.watermarkText.v1"
         static let watermarkIncludeTimestamp = "furlr.watermarkIncludeTimestamp.v1"
@@ -33,7 +32,6 @@ public final class FeatureRegistry {
         static let watermarkOpacity = "furlr.watermarkOpacity.v1"
         static let foldTearEdgeStyle = "furlr.foldTearEdgeStyle.v1"
         static let autoHideWorkbenchOnCapture = "furlr.autoHideWorkbenchOnCapture.v1"
-        static let themePalette = "furlr.themePalette.v1"
         static let appearanceMode = "furlr.appearanceMode.v1"
     }
 
@@ -172,14 +170,6 @@ public final class FeatureRegistry {
         }
     }
 
-    public var backdropPreset: BackdropPreset {
-        didSet {
-            guard backdropPreset != oldValue else { return }
-            defaults.set(backdropPreset.rawValue, forKey: StorageKey.backdropPreset)
-            notifyFeaturesChanged()
-        }
-    }
-
     public var smartRedactIncludeFaces: Bool {
         didSet {
             guard smartRedactIncludeFaces != oldValue else { return }
@@ -236,17 +226,6 @@ public final class FeatureRegistry {
         didSet {
             guard autoHideWorkbenchOnCapture != oldValue else { return }
             defaults.set(autoHideWorkbenchOnCapture, forKey: StorageKey.autoHideWorkbenchOnCapture)
-            notifyFeaturesChanged()
-        }
-    }
-
-    public var themePalette: AppThemePalette {
-        didSet {
-            guard themePalette != oldValue else { return }
-            defaults.set(themePalette.rawValue, forKey: StorageKey.themePalette)
-            if self === FeatureRegistry.shared {
-                AppTheme.notifyPaletteChanged()
-            }
             notifyFeaturesChanged()
         }
     }
@@ -346,13 +325,6 @@ public final class FeatureRegistry {
             self.mosaicStyle = .pixellate
         }
 
-        if let rawBackdrop = defaults.string(forKey: StorageKey.backdropPreset),
-           let preset = BackdropPreset(rawValue: rawBackdrop) {
-            self.backdropPreset = preset
-        } else {
-            self.backdropPreset = .studioMist
-        }
-
         if defaults.object(forKey: StorageKey.smartRedactIncludeFaces) != nil {
             self.smartRedactIncludeFaces = defaults.bool(forKey: StorageKey.smartRedactIncludeFaces)
         } else {
@@ -392,13 +364,6 @@ public final class FeatureRegistry {
             self.autoHideWorkbenchOnCapture = defaults.bool(forKey: StorageKey.autoHideWorkbenchOnCapture)
         } else {
             self.autoHideWorkbenchOnCapture = true
-        }
-
-        if let rawTheme = defaults.string(forKey: StorageKey.themePalette),
-           let palette = AppThemePalette(rawValue: rawTheme) {
-            self.themePalette = palette
-        } else {
-            self.themePalette = .royalAmethyst
         }
 
         if let rawAppearance = defaults.string(forKey: StorageKey.appearanceMode),

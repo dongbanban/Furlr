@@ -59,7 +59,6 @@ public final class HotkeyRecorderSession {
 }
 
 /// Window controller presenting the native macOS Settings Center.
-/// Automatically suspends the global hotkey while focused so `⌘A` never interferes with editing.
 @MainActor
 public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
@@ -75,6 +74,7 @@ public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
 
     public func show() {
         if let existing = window {
+            existing.appearance = AppTheme.appearanceMode.nsAppearance
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -87,9 +87,11 @@ public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
         )
         let hostingController = NSHostingController(rootView: rootView)
         let panel = NSWindow(contentViewController: hostingController)
-        panel.title = "Furlr 设置中心"
-        panel.styleMask = [.titled, .closable, .miniaturizable]
-        panel.setContentSize(NSSize(width: 660, height: 600))
+        panel.title = "Furlr 设置"
+        panel.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        panel.setContentSize(NSSize(width: 720, height: 600))
+        panel.contentMinSize = NSSize(width: 680, height: 520)
+        panel.appearance = AppTheme.appearanceMode.nsAppearance
         panel.center()
         panel.isReleasedWhenClosed = false
         panel.delegate = self
@@ -100,8 +102,6 @@ public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {
-        // Only suspend global hotkey inside Settings when user explicitly configured `⌘A` (Select All conflict);
-        // default `⌃Z` and other shortcuts remain immediately triggerable even with Settings open.
         if hotkeyManager.hasSelectAllConflictSpec {
             hotkeyManager.setSuspended(true, reason: .settingsWindowActive)
         }
@@ -123,7 +123,7 @@ public final class SettingsCenterWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-/// Top-level native tabbed Settings Center view following restrained macOS HIG.
+/// Top-level native tabbed Settings Center view using quiet, compact macOS System Settings styling.
 public struct SettingsCenterView: View {
     @Bindable public var registry: FeatureRegistry
     public let hotkeyManager: HotkeyManager
@@ -138,9 +138,9 @@ public struct SettingsCenterView: View {
 
         var symbol: String {
             switch self {
-            case .features: return "puzzlepiece.extension"
+            case .features: return "square.grid.2x2"
             case .general: return "keyboard"
-            case .defaults: return "paintpalette"
+            case .defaults: return "slider.horizontal.3"
             }
         }
     }
@@ -166,9 +166,9 @@ public struct SettingsCenterView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 18)
+            .padding(.top, 11)
+            .padding(.bottom, 9)
             .onChange(of: selectedTab) { _, _ in
                 recorderSession.stop()
             }
@@ -191,138 +191,277 @@ public struct SettingsCenterView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 640, minHeight: 560)
+        .frame(minWidth: 680, minHeight: 520)
         .furlrThemed(registry: registry)
     }
 }
 
-// MARK: - Tab 1: Pluggable Features + Live Toolbar Preview
+// MARK: - Quiet Native macOS Grouped Section Container
+
+private struct SettingsSectionBox<Content: View>: View {
+    let horizontalPadding: CGFloat
+    let verticalPadding: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(
+        horizontalPadding: CGFloat = 12,
+        verticalPadding: CGFloat = 9,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.horizontalPadding = horizontalPadding
+        self.verticalPadding = verticalPadding
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            content()
+        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(AppTheme.cardSurfaceFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(AppTheme.cardBorder, lineWidth: 0.5)
+        )
+    }
+}
+
+private struct SettingsSectionLabel: View {
+    let title: String
+    var detail: String? = nil
+    var trailingText: String? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(AppTheme.textPrimary)
+
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 4)
+
+            if let trailingText, !trailingText.isEmpty {
+                Text(trailingText)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(AppTheme.textTertiary)
+            }
+        }
+    }
+}
+
+// MARK: - Tab 1: Compact 2-Column Grouped Feature List + Live Toolbar Preview
 
 private struct FeaturesSettingsTab: View {
     @Bindable var registry: FeatureRegistry
 
+    private struct CompactFeatureSection: Identifiable {
+        let id: String
+        let title: String
+        let detail: String
+        let features: [PluggableFeature]
+    }
+
+    private var compactSections: [CompactFeatureSection] {
+        [
+            CompactFeatureSection(
+                id: "annotation",
+                title: FeatureGroup.annotation.title,
+                detail: "关闭后从工具栏隐藏",
+                features: PluggableFeature.features(in: .annotation)
+            ),
+            CompactFeatureSection(
+                id: "styleAndCapture",
+                title: "样式与长图采集",
+                detail: "颜色字号弹窗与滚动长截屏",
+                features: PluggableFeature.features(in: .style) + PluggableFeature.features(in: .capture)
+            ),
+            CompactFeatureSection(
+                id: "extended",
+                title: FeatureGroup.extended.title,
+                detail: "按需开启，关闭时不占资源",
+                features: PluggableFeature.features(in: .extended)
+            ),
+            CompactFeatureSection(
+                id: "recognition",
+                title: FeatureGroup.aiExtended.title,
+                detail: "离线识别，无需联网",
+                features: PluggableFeature.features(in: .aiExtended)
+            )
+        ]
+    }
+
     var body: some View {
+        let previewLayout = ToolbarLayoutDescriptor.from(registry: registry)
+        let previewIsTwoRow = previewLayout.usesTwoRowLayout(includesSaveButton: true)
+
         VStack(spacing: 0) {
-            Form {
-                Section {
-                    HStack(alignment: .center, spacing: 12) {
-                        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-                           let appIcon = NSImage(contentsOf: iconURL) {
-                            Image(nsImage: appIcon)
-                                .resizable()
-                                .interpolation(.high)
-                                .frame(width: 40, height: 40)
-                        } else {
-                            Image(systemName: "viewfinder")
-                                .font(.system(size: 20, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    // Quiet Core Baseline Header & Presets
+                    SettingsSectionBox(horizontalPadding: 12, verticalPadding: 8) {
+                        HStack(alignment: .center, spacing: 10) {
+                            if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+                               let appIcon = NSImage(contentsOf: iconURL) {
+                                Image(nsImage: appIcon)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 26, height: 26)
+                            } else {
+                                Image(systemName: "viewfinder")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .frame(width: 26, height: 26)
+                            }
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("基础截屏能力（始终启用）")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text("多屏定格框选 · 1 秒悬停拖拽与 8 点微调 · ⌘Z 撤销重做 · 剪贴板输出")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 6)
+
+                            Text("\(registry.enabledFeatures.count) / \(PluggableFeature.allCases.count)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(AppTheme.textSecondary)
                         }
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("核心底座（常驻启用）")
-                                .font(.headline)
-                            Text("全局热键多屏定格框选、选区内悬停 1 秒拖拽重定位、8 控制点微调（标注后自动锁定防偏移）、⌘Z / ⇧⌘Z 撤销重做以及纯内存无痕剪贴板输出始终可用。")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
+                        Divider().opacity(0.5)
+
+                        HStack(spacing: 6) {
+                            Button("默认配置") {
+                                registry.applyCoreFullPreset()
+                            }
+                            .controlSize(.small)
+
+                            Button("全部开启") {
+                                registry.enableAllFeatures()
+                            }
+                            .controlSize(.small)
+
+                            Button("仅保留框选") {
+                                registry.applyPureSelectionPreset()
+                            }
+                            .controlSize(.small)
+
+                            Spacer()
+
+                            Text("鼠标悬停可查看功能说明")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(AppTheme.textTertiary)
                         }
                     }
-                    .padding(.vertical, 4)
 
-                    HStack(spacing: 8) {
-                        Button("核心全功能") {
-                            registry.applyCoreFullPreset()
+                    // Native Grouped 2-Column Compact Tables
+                    ForEach(compactSections) { section in
+                        let enabledCount = section.features.filter { registry.isEnabled($0) }.count
+                        let rowPairs = stride(from: 0, to: section.features.count, by: 2).map { index in
+                            (
+                                left: section.features[index],
+                                right: (index + 1 < section.features.count) ? section.features[index + 1] : nil
+                            )
                         }
-                        Button("全部模块开启") {
-                            registry.enableAllFeatures()
-                        }
-                        Button("纯净框选模式（一键全关）") {
-                            registry.applyPureSelectionPreset()
-                        }
-                        Spacer()
-                        Text("已启用 \(registry.enabledFeatures.count) / \(PluggableFeature.allCases.count)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
 
-                ForEach(FeatureGroup.allCases) { group in
-                    Section {
-                        ForEach(PluggableFeature.features(in: group)) { feature in
-                            Toggle(isOn: binding(for: feature)) {
-                                HStack(spacing: 10) {
-                                    Image(systemName: feature.symbolName)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 20)
+                        VStack(alignment: .leading, spacing: 5) {
+                            SettingsSectionLabel(
+                                title: section.title,
+                                detail: section.detail,
+                                trailingText: "\(enabledCount)/\(section.features.count)"
+                            )
+                            .padding(.horizontal, 2)
 
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
-                                            Text(feature.title)
-                                                .font(.body)
-                                            if let key = feature.shortcutKey {
-                                                Text(key.uppercased())
-                                                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                                    .foregroundStyle(.secondary)
-                                                    .padding(.horizontal, 5)
-                                                    .padding(.vertical, 1)
-                                                    .background(
-                                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                            .fill(Color.primary.opacity(0.07))
-                                                    )
+                            SettingsSectionBox(horizontalPadding: 6, verticalPadding: 4) {
+                                VStack(spacing: 0) {
+                                    ForEach(Array(rowPairs.enumerated()), id: \.offset) { rowIdx, pair in
+                                        HStack(spacing: 0) {
+                                            FeatureCompactRow(
+                                                feature: pair.left,
+                                                isEnabled: binding(for: pair.left)
+                                            )
+                                            .frame(maxWidth: .infinity)
+
+                                            Rectangle()
+                                                .fill(AppTheme.cardBorder)
+                                                .frame(width: 0.5)
+                                                .padding(.vertical, 5)
+
+                                            if let right = pair.right {
+                                                FeatureCompactRow(
+                                                    feature: right,
+                                                    isEnabled: binding(for: right)
+                                                )
+                                                .frame(maxWidth: .infinity)
+                                            } else {
+                                                Color.clear
+                                                    .frame(maxWidth: .infinity)
                                             }
                                         }
-                                        Text(feature.detailDescription)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+
+                                        if rowIdx < rowPairs.count - 1 {
+                                            Divider().opacity(0.45)
+                                                .padding(.horizontal, 6)
+                                        }
                                     }
                                 }
                             }
-                            .toggleStyle(.switch)
                         }
-                    } header: {
-                        Text(group.title)
-                    } footer: {
-                        Text(group.subtitle)
                     }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .formStyle(.grouped)
 
             Divider()
 
-            // Live Toolbar Preview reflecting real-time plugin toggles
-            VStack(spacing: 8) {
-                HStack {
-                    Text("悬浮工具栏实时预览")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            // Live Adaptive Toolbar Preview Footer
+            VStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    Text("工具栏预览")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(AppTheme.textSecondary)
                     Spacer()
-                    if registry.isPureSelectionMode {
-                        Text("极致纯净框选态")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.horizontal, 20)
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    FloatingToolbarView(
-                        registry: registry,
-                        activeTool: .pointer,
-                        activeColor: registry.defaultColor,
-                        activeStrokeWidth: registry.defaultStrokeWidth,
-                        activeFontSize: registry.defaultFontSize,
-                        activeTextStyle: registry.defaultTextStyle,
-                        canUndo: true,
-                        canRedo: false,
-                        isPreviewMode: true
+                    Text(
+                        registry.isPureSelectionMode
+                            ? "纯净框选"
+                            : (previewIsTwoRow ? "双排布局" : "单排布局")
                     )
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 20)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(AppTheme.textTertiary)
                 }
+                .padding(.horizontal, 18)
+
+                FloatingToolbarView(
+                    registry: registry,
+                    activeTool: .pointer,
+                    activeColor: registry.defaultColor,
+                    activeStrokeWidth: registry.defaultStrokeWidth,
+                    activeFontSize: registry.defaultFontSize,
+                    activeTextStyle: registry.defaultTextStyle,
+                    canUndo: true,
+                    canRedo: false,
+                    isPreviewMode: true,
+                    actions: FloatingToolbarActions(onSaveToFile: { _ in })
+                )
+                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 7)
             .background(.ultraThinMaterial)
         }
     }
@@ -335,7 +474,79 @@ private struct FeaturesSettingsTab: View {
     }
 }
 
-// MARK: - Tab 2: General, Hotkey Recorder, Launch at Login, Screen Permission
+/// Quiet native macOS compact row cell (`~34pt` tall) inside a grouped 2-column table.
+private struct FeatureCompactRow: View {
+    let feature: PluggableFeature
+    @Binding var isEnabled: Bool
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        let shortcutHint = feature.shortcutKey.map { " (\($0.uppercased()))" } ?? ""
+
+        HStack(spacing: 7) {
+            HStack(spacing: 7) {
+                Image(systemName: feature.symbolName)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(isEnabled ? AppTheme.textPrimary : AppTheme.textTertiary)
+                    .frame(width: 18, alignment: .center)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text(feature.title)
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(isEnabled ? AppTheme.textPrimary : AppTheme.textSecondary)
+                            .lineLimit(1)
+
+                        if let key = feature.shortcutKey {
+                            Text(key.uppercased())
+                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(AppTheme.textTertiary)
+                                .padding(.horizontal, 3.5)
+                                .padding(.vertical, 0.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                        .fill(AppTheme.subtleChipFill)
+                                )
+                        }
+                    }
+
+                    Text(feature.detailDescription)
+                        .font(.system(size: 10))
+                        .foregroundStyle(AppTheme.textTertiary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                isEnabled.toggle()
+            }
+
+            Toggle("", isOn: $isEnabled)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(0.045) : Color.clear)
+        )
+        .overlay(
+            AlwaysActiveHoverDetector(
+                tooltipTitle: "\(feature.title)\(shortcutHint)",
+                tooltipDetail: feature.detailDescription
+            ) { hovering in
+                isHovered = hovering
+            }
+        )
+    }
+}
+
+// MARK: - Tab 2: Compact General, Hotkeys, System & Permissions
 
 private struct GeneralHotkeySettingsTab: View {
     @Bindable var registry: FeatureRegistry
@@ -348,259 +559,264 @@ private struct GeneralHotkeySettingsTab: View {
     @State private var launchAtLoginError: String?
 
     var body: some View {
-        Form {
-            Section("全局截屏热键") {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("唤起截屏快捷键")
-                        Text("点击右侧按钮录制任意自定义组合键（在文字标注输入框内会自动临时解绑）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    HotkeyRecorderControl(
-                        spec: $registry.hotkeySpec,
-                        hotkeyManager: hotkeyManager,
-                        session: recorderSession
-                    )
-                    Button("恢复 ⌃Z") {
-                        recorderSession.stop()
-                        registry.hotkeySpec = .defaultCapture
-                    }
-                    .disabled(registry.hotkeySpec == .defaultCapture)
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                // Card 1: Global Shortcuts
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 9) {
+                    HStack(spacing: 8) {
+                        Text("快捷键")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
 
-                HStack(spacing: 8) {
-                    if hotkeyManager.isUserPaused {
-                        Image(systemName: "pause.circle.fill")
-                            .foregroundStyle(.secondary)
-                        Text("全局热键已手动挂起")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if !hotkeyManager.isRegistered && hotkeyManager.suspendReasons.isEmpty {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text("热键 \(registry.hotkeySpec.displayString) 注册失败（错误码 \(hotkeyManager.lastRegistrationStatus)），可能与其他应用冲突，请更换组合键")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text("全局热键 \(registry.hotkeySpec.displayString) 已注册并就绪")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("重新注册") {
-                        hotkeyManager.clearWindowFocusSuspensions()
-                        hotkeyManager.reRegisterIfNeeded()
-                    }
-                    .controlSize(.small)
-                }
+                        hotkeyStatusLabel
 
-                Toggle(
-                    "临时挂起全局热键",
-                    isOn: Binding(
-                        get: { hotkeyManager.isUserPaused },
-                        set: { hotkeyManager.setSuspended($0, reason: .userPaused) }
-                    )
-                )
-            }
+                        Spacer(minLength: 6)
 
-            Section("延时截屏") {
-                Picker("默认倒计时", selection: $registry.delayedCaptureSeconds) {
-                    Text("3 秒").tag(3)
-                    Text("5 秒").tag(5)
-                    Text("10 秒").tag(10)
-                }
-                .pickerStyle(.segmented)
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("延时截屏快捷键")
-                        Text("适合截取悬停菜单、Tooltip 或下拉弹窗；归零前瞬时隐去倒计时胶囊")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    OptionalHotkeyRecorderControl(
-                        targetID: "delayedCapture",
-                        spec: $registry.delayedCaptureHotkeySpec,
-                        conflictingSpecs: [
-                            registry.hotkeySpec,
-                            registry.annotateClipboardHotkeySpec,
-                            registry.pinClipboardHotkeySpec
-                        ].compactMap { $0 },
-                        hotkeyManager: hotkeyManager,
-                        session: recorderSession
-                    )
-                    Button("清除") {
-                        recorderSession.stop()
-                        registry.delayedCaptureHotkeySpec = nil
-                    }
-                    .disabled(registry.delayedCaptureHotkeySpec == nil)
-                }
-
-                if let spec = registry.delayedCaptureHotkeySpec,
-                   !hotkeyManager.isUserPaused,
-                   !hotkeyManager.isDelayedCaptureRegistered,
-                   hotkeyManager.suspendReasons.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastDelayedCaptureRegistrationStatus)），可能与其他应用冲突")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            Section("剪贴板图片快捷入口") {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("标注剪贴板图片")
-                        Text("直接将剪贴板中的图片或 Finder 复制的图片文件送入独立标注窗口")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    OptionalHotkeyRecorderControl(
-                        targetID: "annotateClipboard",
-                        spec: $registry.annotateClipboardHotkeySpec,
-                        conflictingSpecs: [
-                            registry.hotkeySpec,
-                            registry.pinClipboardHotkeySpec,
-                            registry.delayedCaptureHotkeySpec
-                        ].compactMap { $0 },
-                        hotkeyManager: hotkeyManager,
-                        session: recorderSession
-                    )
-                    Button("清除") {
-                        recorderSession.stop()
-                        registry.annotateClipboardHotkeySpec = nil
-                    }
-                    .disabled(registry.annotateClipboardHotkeySpec == nil)
-                }
-
-                if let spec = registry.annotateClipboardHotkeySpec,
-                   !hotkeyManager.isUserPaused,
-                   !hotkeyManager.isAnnotateClipboardRegistered,
-                   hotkeyManager.suspendReasons.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastAnnotateClipboardRegistrationStatus)），可能与其他应用冲突")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("悬浮贴图剪贴板图片")
-                        Text("直接将剪贴板中的图片置顶悬浮于桌面，支持透明度对比与 ⌘E 进入标注")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    OptionalHotkeyRecorderControl(
-                        targetID: "pinClipboard",
-                        spec: $registry.pinClipboardHotkeySpec,
-                        conflictingSpecs: [
-                            registry.hotkeySpec,
-                            registry.annotateClipboardHotkeySpec,
-                            registry.delayedCaptureHotkeySpec
-                        ].compactMap { $0 },
-                        hotkeyManager: hotkeyManager,
-                        session: recorderSession
-                    )
-                    Button("清除") {
-                        recorderSession.stop()
-                        registry.pinClipboardHotkeySpec = nil
-                    }
-                    .disabled(registry.pinClipboardHotkeySpec == nil)
-                }
-
-                if let spec = registry.pinClipboardHotkeySpec,
-                   !hotkeyManager.isUserPaused,
-                   !hotkeyManager.isPinClipboardRegistered,
-                   hotkeyManager.suspendReasons.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
-                        Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastPinClipboardRegistrationStatus)），可能与其他应用冲突")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            Section("工作台行为") {
-                Toggle(
-                    "截屏时自动临时隐藏工作台窗口",
-                    isOn: $registry.autoHideWorkbenchOnCapture
-                )
-                Text("避免打开的工作台遮挡屏幕目标内容，截屏结束后自动恢复显示")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section("系统集成") {
-                Toggle(
-                    "登录 macOS 时自动启动 Furlr",
-                    isOn: Binding(
-                        get: { launchAtLogin },
-                        set: { newValue in
-                            updateLaunchAtLogin(newValue)
+                        Button("重新注册") {
+                            hotkeyManager.clearWindowFocusSuspensions()
+                            hotkeyManager.reRegisterIfNeeded()
                         }
-                    )
-                )
+                        .controlSize(.mini)
 
-                HStack {
-                    Text(launchStatus.descriptionText)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    if launchStatus == .requiresApproval {
-                        Button("打开登录项设置") {
-                            LaunchAtLoginService.openLoginItemsSettings()
+                        HStack(spacing: 5) {
+                            Text("挂起")
+                                .font(.system(size: 11))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { hotkeyManager.isUserPaused },
+                                    set: { hotkeyManager.setSuspended($0, reason: .userPaused) }
+                                )
+                            )
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    Divider().opacity(0.5)
+
+                    compactShortcutRow(
+                        symbol: "viewfinder",
+                        title: "区域截屏",
+                        subtitle: "文字输入时自动临时解绑"
+                    ) {
+                        HotkeyRecorderControl(
+                            spec: $registry.hotkeySpec,
+                            hotkeyManager: hotkeyManager,
+                            session: recorderSession
+                        )
+                        Button("恢复 ⌃Z") {
+                            recorderSession.stop()
+                            registry.hotkeySpec = .defaultCapture
                         }
                         .controlSize(.small)
+                        .disabled(registry.hotkeySpec == .defaultCapture)
                     }
-                }
 
-                if let error = launchAtLoginError {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+                    Divider().opacity(0.45)
 
-            Section("权限状态（最小权限模型）") {
-                HStack {
-                    Image(systemName: hasScreenPermission ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(hasScreenPermission ? Color.green : Color.orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("录屏与系统音频录音")
-                        Text(hasScreenPermission ? "已授权，可直接零延迟定格屏幕" : "未授权，截屏前需在系统设置中开启权限")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("刷新状态") {
-                        hasScreenPermission = ScreenSnapshotService.hasScreenRecordingPermission()
-                    }
-                    if !hasScreenPermission {
-                        Button("前往授权") {
-                            ScreenSnapshotService.requestScreenRecordingPermission()
-                            ScreenSnapshotService.openScreenRecordingSettings()
+                    compactShortcutRow(
+                        symbol: "timer",
+                        title: "延时截屏",
+                        subtitle: "归零前隐藏倒计时胶囊，适合截取悬停菜单"
+                    ) {
+                        Picker("", selection: $registry.delayedCaptureSeconds) {
+                            Text("3s").tag(3)
+                            Text("5s").tag(5)
+                            Text("10s").tag(10)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(width: 108)
+
+                        OptionalHotkeyRecorderControl(
+                            targetID: "delayedCapture",
+                            spec: $registry.delayedCaptureHotkeySpec,
+                            conflictingSpecs: [
+                                registry.hotkeySpec,
+                                registry.annotateClipboardHotkeySpec,
+                                registry.pinClipboardHotkeySpec
+                            ].compactMap { $0 },
+                            hotkeyManager: hotkeyManager,
+                            session: recorderSession
+                        )
+                        Button("清除") {
+                            recorderSession.stop()
+                            registry.delayedCaptureHotkeySpec = nil
+                        }
+                        .controlSize(.small)
+                        .disabled(registry.delayedCaptureHotkeySpec == nil)
+                    }
+
+                    Divider().opacity(0.45)
+
+                    compactShortcutRow(
+                        symbol: "square.and.pencil",
+                        title: "标注剪贴板图片",
+                        subtitle: "读取剪贴板图片或访达图片文件进入标注"
+                    ) {
+                        OptionalHotkeyRecorderControl(
+                            targetID: "annotateClipboard",
+                            spec: $registry.annotateClipboardHotkeySpec,
+                            conflictingSpecs: [
+                                registry.hotkeySpec,
+                                registry.pinClipboardHotkeySpec,
+                                registry.delayedCaptureHotkeySpec
+                            ].compactMap { $0 },
+                            hotkeyManager: hotkeyManager,
+                            session: recorderSession
+                        )
+                        Button("清除") {
+                            recorderSession.stop()
+                            registry.annotateClipboardHotkeySpec = nil
+                        }
+                        .controlSize(.small)
+                        .disabled(registry.annotateClipboardHotkeySpec == nil)
+                    }
+
+                    Divider().opacity(0.45)
+
+                    compactShortcutRow(
+                        symbol: "pin",
+                        title: "悬浮贴图剪贴板图片",
+                        subtitle: "直接置顶悬浮于桌面，支持 ⌘E 转标注"
+                    ) {
+                        OptionalHotkeyRecorderControl(
+                            targetID: "pinClipboard",
+                            spec: $registry.pinClipboardHotkeySpec,
+                            conflictingSpecs: [
+                                registry.hotkeySpec,
+                                registry.annotateClipboardHotkeySpec,
+                                registry.delayedCaptureHotkeySpec
+                            ].compactMap { $0 },
+                            hotkeyManager: hotkeyManager,
+                            session: recorderSession
+                        )
+                        Button("清除") {
+                            recorderSession.stop()
+                            registry.pinClipboardHotkeySpec = nil
+                        }
+                        .controlSize(.small)
+                        .disabled(registry.pinClipboardHotkeySpec == nil)
+                    }
+
+                    if let warning = firstShortcutConflictWarning {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.orange)
+                            Text(warning)
+                                .font(.system(size: 11))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+
+                // Card 2: General Behavior & Launch at Login
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 8) {
+                    HStack(spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "eye.slash")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("截屏时自动隐藏工作台")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text("结束后自动恢复显示")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                            }
+                            Spacer(minLength: 4)
+                            Toggle("", isOn: $registry.autoHideWorkbenchOnCapture)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        Rectangle()
+                            .fill(AppTheme.cardBorder)
+                            .frame(width: 0.5, height: 28)
+
+                        HStack(spacing: 8) {
+                            Image(systemName: "power")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("登录时自动启动")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                Text(launchAtLoginError ?? launchStatus.descriptionText)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(launchAtLoginError != nil ? Color.orange : AppTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if launchStatus == .requiresApproval {
+                                Button("去批准") {
+                                    LaunchAtLoginService.openLoginItemsSettings()
+                                }
+                                .controlSize(.mini)
+                            }
+                            Toggle(
+                                "",
+                                isOn: Binding(
+                                    get: { launchAtLogin },
+                                    set: { updateLaunchAtLogin($0) }
+                                )
+                            )
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.mini)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+
+                // Card 3: Screen Recording Permission
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 9) {
+                    HStack(spacing: 10) {
+                        Image(systemName: hasScreenPermission ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(hasScreenPermission ? Color(nsColor: .systemGreen) : Color.orange)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("录屏权限")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(hasScreenPermission ? "已授权，无需辅助功能权限" : "未授权，截屏前需在系统设置中开启录屏权限")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+
+                        Spacer()
+
+                        Button("刷新状态") {
+                            hasScreenPermission = ScreenSnapshotService.hasScreenRecordingPermission()
+                        }
+                        .controlSize(.small)
+
+                        if !hasScreenPermission {
+                            Button("前往授权") {
+                                ScreenSnapshotService.requestScreenRecordingPermission()
+                                ScreenSnapshotService.openScreenRecordingSettings()
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .formStyle(.grouped)
         .onAppear {
             hasScreenPermission = ScreenSnapshotService.hasScreenRecordingPermission()
             launchStatus = LaunchAtLoginService.currentStatus()
@@ -608,12 +824,78 @@ private struct GeneralHotkeySettingsTab: View {
         }
     }
 
+    @ViewBuilder
+    private var hotkeyStatusLabel: some View {
+        if hotkeyManager.isUserPaused {
+            Text("已挂起")
+                .font(.system(size: 11))
+                .foregroundStyle(AppTheme.textSecondary)
+        } else if !hotkeyManager.isRegistered && hotkeyManager.suspendReasons.isEmpty {
+            Text("注册冲突")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.orange)
+        } else {
+            Text("\(registry.hotkeySpec.displayString) 已就绪")
+                .font(.system(size: 11))
+                .foregroundStyle(Color(nsColor: .systemGreen))
+        }
+    }
+
+    private var firstShortcutConflictWarning: String? {
+        guard !hotkeyManager.isUserPaused, hotkeyManager.suspendReasons.isEmpty else { return nil }
+        if !hotkeyManager.isRegistered {
+            return "区域截屏热键 \(registry.hotkeySpec.displayString) 注册失败（错误码 \(hotkeyManager.lastRegistrationStatus)），可能与其他应用冲突"
+        }
+        if let spec = registry.delayedCaptureHotkeySpec, !hotkeyManager.isDelayedCaptureRegistered {
+            return "延时截屏快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastDelayedCaptureRegistrationStatus)）"
+        }
+        if let spec = registry.annotateClipboardHotkeySpec, !hotkeyManager.isAnnotateClipboardRegistered {
+            return "标注剪贴板快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastAnnotateClipboardRegistrationStatus)）"
+        }
+        if let spec = registry.pinClipboardHotkeySpec, !hotkeyManager.isPinClipboardRegistered {
+            return "悬浮贴图快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastPinClipboardRegistrationStatus)）"
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func compactShortcutRow<Trailing: View>(
+        symbol: String,
+        title: String,
+        subtitle: String,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5))
+                .foregroundStyle(AppTheme.textSecondary)
+                .frame(width: 18)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Text(subtitle)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 6)
+
+            HStack(spacing: 6) {
+                trailing()
+            }
+        }
+        .padding(.vertical, 1)
+    }
+
     private func updateLaunchAtLogin(_ enabled: Bool) {
         launchAtLoginError = nil
         do {
             try LaunchAtLoginService.setEnabled(enabled)
         } catch {
-            launchAtLoginError = "更新开机自启失败：\(error.localizedDescription)"
+            launchAtLoginError = "更新失败：\(error.localizedDescription)"
         }
         launchStatus = LaunchAtLoginService.currentStatus()
         launchAtLogin = (launchStatus == .enabled)
@@ -642,18 +924,19 @@ private struct HotkeyRecorderControl: View {
                 }
             }
         } label: {
-            Text(recordingThis ? "请按下组合键…" : spec.displayString)
-                .font(.system(size: 13, weight: .medium, design: .monospaced))
-                .frame(minWidth: 92)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+            Text(recordingThis ? "请按组合键…" : spec.displayString)
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle(AppTheme.textPrimary)
+                .frame(minWidth: 82)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(recordingThis ? AppTheme.accent.opacity(0.16) : Color.primary.opacity(0.06))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(recordingThis ? AppTheme.accent.opacity(0.14) : AppTheme.subtleChipFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(recordingThis ? AppTheme.accent : Color.primary.opacity(0.15), lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(recordingThis ? AppTheme.accent : AppTheme.cardBorder, lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)
@@ -663,7 +946,7 @@ private struct HotkeyRecorderControl: View {
     }
 }
 
-/// Optional click-to-record shortcut control for secondary actions (such as clipboard annotate/pin).
+/// Optional click-to-record shortcut control for secondary actions.
 private struct OptionalHotkeyRecorderControl: View {
     let targetID: String
     @Binding var spec: HotkeySpec?
@@ -694,19 +977,19 @@ private struct OptionalHotkeyRecorderControl: View {
                 }
             }
         } label: {
-            Text(recordingThis ? "请按下组合键…" : (spec?.displayString ?? "未设置"))
-                .font(.system(size: 13, weight: .medium, design: .monospaced))
-                .foregroundStyle((spec == nil && !recordingThis) ? Color.secondary : Color.primary)
-                .frame(minWidth: 92)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
+            Text(recordingThis ? "请按组合键…" : (spec?.displayString ?? "未设置"))
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundStyle((spec == nil && !recordingThis) ? AppTheme.textSecondary : AppTheme.textPrimary)
+                .frame(minWidth: 82)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(recordingThis ? AppTheme.accent.opacity(0.16) : Color.primary.opacity(0.06))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(recordingThis ? AppTheme.accent.opacity(0.14) : AppTheme.subtleChipFill)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(recordingThis ? AppTheme.accent : Color.primary.opacity(0.15), lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(recordingThis ? AppTheme.accent : AppTheme.cardBorder, lineWidth: 0.75)
                 )
         }
         .buttonStyle(.plain)
@@ -716,362 +999,363 @@ private struct OptionalHotkeyRecorderControl: View {
     }
 }
 
-// MARK: - Tab 3: Appearance, Noble Theme & Default Annotation Styles
+// MARK: - Tab 3: Quiet Compact Appearance & Default Annotation Styles (Fits in One Screen)
 
 private struct DefaultStylesSettingsTab: View {
     @Bindable var registry: FeatureRegistry
-    @Environment(\.colorScheme) private var colorScheme
+
+    private static let twoColumns = [
+        GridItem(.flexible(), spacing: 14),
+        GridItem(.flexible(), spacing: 14)
+    ]
 
     var body: some View {
-        Form {
-            Section {
-                Picker("外观模式", selection: $registry.appearanceMode) {
-                    ForEach(AppAppearanceMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbolName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                // Card 1: Clean Light / Dark / System Appearance Only (Single Theme Accent)
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 9) {
+                    HStack(spacing: 12) {
+                        Text("外观模式")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("应用主题色系")
                         Spacer()
-                        Text("\(registry.themePalette.title) · \(registry.themePalette.englishName)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
 
-                    HStack(spacing: 8) {
-                        ForEach(AppThemePalette.allCases) { palette in
-                            ThemePaletteCard(
-                                palette: palette,
-                                isSelected: registry.themePalette == palette,
-                                isDark: colorScheme == .dark
-                            ) {
-                                registry.themePalette = palette
+                        Picker("", selection: $registry.appearanceMode) {
+                            ForEach(AppAppearanceMode.allCases) { mode in
+                                Label(mode.title, systemImage: mode.symbolName).tag(mode)
                             }
                         }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .frame(width: 240)
                     }
                 }
-                .padding(.vertical, 2)
 
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("全局消息提示预览")
-                        Text("屏幕顶部居中灵动胶囊，自适应浅色与深色模式")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("成功提示") {
-                        FeedbackToastHUD.shared.show(
-                            message: "已复制到剪贴板并存入工作台",
-                            tone: .success
-                        )
-                    }
-                    .controlSize(.small)
-                    Button("带操作按钮") {
-                        FeedbackToastHUD.shared.show(
-                            message: "已识别 128 字并复制",
-                            symbol: "doc.text.viewfinder",
-                            tone: .success,
-                            actionTitle: "查看全文",
-                            onAction: {}
-                        )
-                    }
-                    .controlSize(.small)
-                    Button("主题信息") {
-                        FeedbackToastHUD.shared.show(
-                            message: "正在扫描选区内的敏感信息…",
-                            symbol: PluggableFeature.smartRedact.symbolName,
-                            tone: .info
-                        )
-                    }
-                    .controlSize(.small)
-                }
-            } header: {
-                Text("外观与主题色")
-            } footer: {
-                Text("每套典雅主题色均针对浅色与深色模式独立校准对比度，实时应用于工具栏、选区控件、工作台与全局消息提示。")
-            }
-
-            Section("默认标注外观") {
-                HStack {
-                    Text("默认标注颜色")
-                    Spacer()
-                    HStack(spacing: 6) {
-                        ForEach(AnnotationColorPreset.standardPalette) { preset in
-                            let isSelected = registry.defaultColor.hexString == preset.hexString
-                            Button {
-                                registry.defaultColor = preset
-                            } label: {
-                                Circle()
-                                    .fill(preset.swiftUIColor)
-                                    .frame(width: 18, height: 18)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(
-                                                isSelected ? AppTheme.accent : Color.primary.opacity(0.22),
-                                                lineWidth: isSelected ? 2 : 0.75
-                                            )
-                                    )
-                                    .frame(width: 24, height: 24)
-                                    .contentShape(Rectangle())
+                // Card 2: Default Annotation Styles
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 9) {
+                    HStack(spacing: 8) {
+                        Text("默认标注外观")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer()
+                        HStack(spacing: 5) {
+                            ForEach(AnnotationColorPreset.standardPalette) { preset in
+                                let isSelected = registry.defaultColor.hexString == preset.hexString
+                                Button {
+                                    registry.defaultColor = preset
+                                } label: {
+                                    Circle()
+                                        .fill(preset.swiftUIColor)
+                                        .frame(width: 16, height: 16)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(
+                                                    isSelected ? AppTheme.accent : Color.primary.opacity(0.24),
+                                                    lineWidth: isSelected ? 2 : 0.75
+                                                )
+                                        )
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .overlay(
+                                    AlwaysActiveHoverDetector(tooltipTitle: "默认颜色：\(preset.name) (\(preset.hexString))") { _ in }
+                                )
                             }
-                            .buttonStyle(.plain)
+
+                            Rectangle()
+                                .fill(AppTheme.cardBorder)
+                                .frame(width: 0.5, height: 14)
+                                .padding(.horizontal, 1)
+
+                            ColorPicker(
+                                "",
+                                selection: Binding(
+                                    get: { registry.defaultColor.swiftUIColor },
+                                    set: { newColor in
+                                        registry.defaultColor = AnnotationColorPreset.from(nsColor: NSColor(newColor))
+                                    }
+                                ),
+                                supportsOpacity: false
+                            )
+                            .labelsHidden()
                             .overlay(
-                                AlwaysActiveHoverDetector(tooltipTitle: "默认颜色：\(preset.name) (\(preset.hexString))") { _ in }
+                                AlwaysActiveHoverDetector(
+                                    tooltipTitle: "RGB 自由取色",
+                                    tooltipDetail: "点击打开系统调色盘选择任意颜色"
+                                ) { _ in }
+                            )
+
+                            Text(registry.defaultColor.hexString)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(AppTheme.textSecondary)
+                                .frame(width: 56, alignment: .trailing)
+                        }
+                    }
+
+                    Divider().opacity(0.45)
+
+                    LazyVGrid(columns: Self.twoColumns, alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("线条粗细")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Picker("", selection: $registry.defaultStrokeWidth) {
+                                ForEach(StrokeWidthPreset.allCases) { preset in
+                                    Text("\(preset.title) \(Int(preset.lineWidth))pt").tag(preset)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("文字外观")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Picker("", selection: $registry.defaultTextStyle) {
+                                ForEach(TextAnnotationStyle.allCases) { style in
+                                    Text(style.shortTitle).tag(style)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Text("默认字号")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Slider(
+                            value: Binding(
+                                get: { min(max(12.0, registry.defaultFontSize), 32.0) },
+                                set: { registry.defaultFontSize = $0.rounded() }
+                            ),
+                            in: 12...32
+                        )
+                        .controlSize(.small)
+                        Text("\(Int(min(max(12.0, registry.defaultFontSize), 32.0).rounded())) px")
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .frame(width: 44, alignment: .trailing)
+                    }
+                }
+
+                // Card 3: Highlight, Redaction & Long Image Tear Seam
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 9) {
+                    Text("高亮、打码与长图")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+
+                    LazyVGrid(columns: Self.twoColumns, alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("高亮形态")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Picker("", selection: $registry.highlightMode) {
+                                Text("荧光笔涂抹").tag(HighlightMode.freehand)
+                                Text("矩形色块").tag(HighlightMode.rectangle)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .overlay(
+                                AlwaysActiveHoverDetector(
+                                    tooltipTitle: "高亮工具形态",
+                                    tooltipDetail: registry.highlightMode.title
+                                ) { _ in }
                             )
                         }
 
-                        Rectangle()
-                            .fill(Color.primary.opacity(0.14))
-                            .frame(width: 0.5, height: 16)
-                            .padding(.horizontal, 2)
-
-                        ColorPicker(
-                            "",
-                            selection: Binding(
-                                get: { registry.defaultColor.swiftUIColor },
-                                set: { newColor in
-                                    registry.defaultColor = AnnotationColorPreset.from(nsColor: NSColor(newColor))
+                        HStack(spacing: 8) {
+                            Text("打码风格")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Picker("", selection: $registry.mosaicStyle) {
+                                ForEach(MosaicStyle.allCases) { style in
+                                    Text(style.title).tag(style)
                                 }
-                            ),
-                            supportsOpacity: false
-                        )
-                        .labelsHidden()
-                        .overlay(
-                            AlwaysActiveHoverDetector(
-                                tooltipTitle: "RGB 自由取色",
-                                tooltipDetail: "点击打开系统调色盘选择任意颜色"
-                            ) { _ in }
-                        )
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
 
-                        Text(registry.defaultColor.hexString)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 60, alignment: .trailing)
+                        HStack(spacing: 8) {
+                            Text(registry.mosaicStyle == .blur ? "模糊强度" : "马赛克颗粒")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Slider(
+                                value: Binding(
+                                    get: { registry.mosaicPixelScale },
+                                    set: { registry.mosaicPixelScale = $0.rounded() }
+                                ),
+                                in: 6...28
+                            )
+                            .controlSize(.small)
+                            Text("\(Int(registry.mosaicPixelScale.rounded()))px")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .frame(width: 34, alignment: .trailing)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("长图撕裂线")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Picker("", selection: $registry.foldTearEdgeStyle) {
+                                Text("锯齿").tag(TearEdgeStyle.zigzag)
+                                Text("波浪").tag(TearEdgeStyle.wave)
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            TearEdgePreviewBadge(style: registry.foldTearEdgeStyle)
+                        }
+                    }
+
+                    Divider().opacity(0.45)
+
+                    HStack(spacing: 8) {
+                        Text("自动打码人脸与头像")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Text("· 马赛克工具下单点文字行可整行打码")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        Toggle("", isOn: $registry.smartRedactIncludeFaces)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.mini)
                     }
                 }
 
-                Picker("默认线条粗细", selection: $registry.defaultStrokeWidth) {
-                    ForEach(StrokeWidthPreset.allCases) { preset in
-                        Text("\(preset.title) (\(Int(preset.lineWidth))pt)").tag(preset)
+                // Card 4: Watermark & Timestamp
+                SettingsSectionBox(horizontalPadding: 12, verticalPadding: 9) {
+                    let previewText = registry.watermarkConfig.resolvedLabel()
+
+                    HStack(spacing: 8) {
+                        Text("水印与时间戳")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer()
+                        Text(previewText.isEmpty ? "当前为空（不叠加）" : "预览：\(previewText)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-                }
-                .pickerStyle(.segmented)
 
-                HStack {
-                    Text("默认文字字号")
-                    Spacer()
-                    Slider(
-                        value: Binding(
-                            get: { min(max(12.0, registry.defaultFontSize), 32.0) },
-                            set: { registry.defaultFontSize = $0.rounded() }
-                        ),
-                        in: 12...32
-                    )
-                    .frame(width: 180)
-                    Text("\(Int(min(max(12.0, registry.defaultFontSize), 32.0).rounded())) px")
-                        .font(.system(.body, design: .monospaced))
-                        .frame(width: 48, alignment: .trailing)
-                }
+                    HStack(spacing: 10) {
+                        TextField("水印文字（可留空仅保留时间戳）", text: $registry.watermarkText)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
 
-                Picker("默认文字外观", selection: $registry.defaultTextStyle) {
-                    ForEach(TextAnnotationStyle.allCases) { style in
-                        Text(style.title).tag(style)
+                        HStack(spacing: 5) {
+                            Text("附带时间戳")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Toggle("", isOn: $registry.watermarkIncludeTimestamp)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .controlSize(.mini)
+                        }
+                        .fixedSize()
                     }
-                }
-                .pickerStyle(.segmented)
-            }
 
-            Section("高亮、脱敏、长图与衬底行为") {
-                Picker("高亮工具形态", selection: $registry.highlightMode) {
-                    ForEach(HighlightMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                    LazyVGrid(columns: Self.twoColumns, alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Text("水印位置")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Picker("", selection: $registry.watermarkPosition) {
+                                ForEach(WatermarkPosition.allCases) { position in
+                                    Text(position.title).tag(position)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("不透明度")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(AppTheme.textSecondary)
+                            Slider(
+                                value: Binding(
+                                    get: { min(max(0.15, registry.watermarkOpacity), 0.85) },
+                                    set: { registry.watermarkOpacity = ($0 * 100.0).rounded() / 100.0 }
+                                ),
+                                in: 0.15...0.85
+                            )
+                            .controlSize(.small)
+                            Text("\(Int((min(max(0.15, registry.watermarkOpacity), 0.85) * 100.0).rounded()))%")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .frame(width: 36, alignment: .trailing)
+                        }
                     }
-                }
-
-                Picker("马赛克打码风格", selection: $registry.mosaicStyle) {
-                    ForEach(MosaicStyle.allCases) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                HStack {
-                    Text(registry.mosaicStyle == .blur ? "高斯模糊强度" : "马赛克像素颗粒大小")
-                    Spacer()
-                    Slider(
-                        value: Binding(
-                            get: { registry.mosaicPixelScale },
-                            set: { registry.mosaicPixelScale = $0.rounded() }
-                        ),
-                        in: 6...28
-                    )
-                    .frame(width: 180)
-                    Text("\(Int(registry.mosaicPixelScale.rounded())) px")
-                        .font(.system(.body, design: .monospaced))
-                        .frame(width: 48, alignment: .trailing)
-                }
-
-                Toggle("智能脱敏同时自动打码人脸与头像", isOn: $registry.smartRedactIncludeFaces)
-                Text("在马赛克工具下单点任意文字行，亦可自动贴合整行文字打码")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Picker("长图折叠撕裂线样式", selection: $registry.foldTearEdgeStyle) {
-                    ForEach(TearEdgeStyle.allCases) { style in
-                        Text(style.title).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-
-                Picker("窗口衬底风格", selection: $registry.backdropPreset) {
-                    ForEach(BackdropPreset.allCases) { preset in
-                        Text(preset.title).tag(preset)
-                    }
-                }
-            }
-
-            Section("克制水印与时间戳") {
-                TextField("水印文字（可留空仅保留时间戳）", text: $registry.watermarkText)
-                    .textFieldStyle(.roundedBorder)
-
-                Toggle("附带当前时间戳（yyyy-MM-dd HH:mm）", isOn: $registry.watermarkIncludeTimestamp)
-
-                Picker("水印位置", selection: $registry.watermarkPosition) {
-                    ForEach(WatermarkPosition.allCases) { position in
-                        Text(position.title).tag(position)
-                    }
-                }
-
-                HStack {
-                    Text("水印不透明度")
-                    Spacer()
-                    Slider(
-                        value: Binding(
-                            get: { min(max(0.15, registry.watermarkOpacity), 0.85) },
-                            set: { registry.watermarkOpacity = ($0 * 100.0).rounded() / 100.0 }
-                        ),
-                        in: 0.15...0.85
-                    )
-                    .frame(width: 180)
-                    Text("\(Int((min(max(0.15, registry.watermarkOpacity), 0.85) * 100.0).rounded()))%")
-                        .font(.system(.body, design: .monospaced))
-                        .frame(width: 48, alignment: .trailing)
-                }
-
-                let previewText = registry.watermarkConfig.resolvedLabel()
-                HStack(spacing: 6) {
-                    Image(systemName: PluggableFeature.watermark.symbolName)
-                        .foregroundStyle(.secondary)
-                    Text(previewText.isEmpty ? "当前文字与时间戳均为空，输出时不会叠加水印" : "预览：\(previewText)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .formStyle(.grouped)
     }
 }
 
-private struct ThemePaletteCard: View {
-    let palette: AppThemePalette
-    let isSelected: Bool
-    let isDark: Bool
-    let action: () -> Void
-
-    @State private var isHovered: Bool = false
-
-    private var tones: AppThemePalette.ToneSet {
-        palette.tones(isDark: isDark)
-    }
+/// Inline vector preview badge rendering the active long-image fold tear seam (zigzag vs wave).
+private struct TearEdgePreviewBadge: View {
+    let style: TearEdgeStyle
 
     var body: some View {
-        let accent = tones.accent.swiftUIColor
-        let fill = tones.accentFill.swiftUIColor
-        let secondary = tones.accentSecondary.swiftUIColor
-
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center) {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [secondary, fill],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 24, height: 24)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(isDark ? 0.32 : 0.55), lineWidth: 0.75)
-                            )
-                            .shadow(color: fill.opacity(isDark ? 0.45 : 0.28), radius: 5, x: 0, y: 2)
-
-                        // Light/Dark dual-tone sheen dot
-                        Circle()
-                            .fill(Color.white.opacity(0.35))
-                            .frame(width: 7, height: 7)
-                            .offset(x: -4.5, y: -4.5)
-                    }
-
-                    Spacer()
-
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(accent)
-                    }
+        Canvas { context, size in
+            let midY = size.height / 2.0
+            let amp: CGFloat = 2.6
+            var topPath = Path()
+            var bottomPath = Path()
+            let steps = 28
+            for i in 0...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                let x = 4 + t * (size.width - 8)
+                let wave: CGFloat
+                switch style {
+                case .zigzag:
+                    let phase = (t * 6.0).truncatingRemainder(dividingBy: 1.0)
+                    wave = phase < 0.5 ? (-amp + phase * 4.0 * amp) : (amp - (phase - 0.5) * 4.0 * amp)
+                case .wave:
+                    wave = sin(t * .pi * 8.0) * amp
                 }
-
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(palette.title)
-                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? accent : Color.primary)
-                        .lineLimit(1)
-
-                    Text(palette.subtitle)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                let pTop = CGPoint(x: x, y: midY - 2.2 + wave)
+                let pBot = CGPoint(x: x, y: midY + 2.2 + wave)
+                if i == 0 {
+                    topPath.move(to: pTop)
+                    bottomPath.move(to: pBot)
+                } else {
+                    topPath.addLine(to: pTop)
+                    bottomPath.addLine(to: pBot)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? accent.opacity(isDark ? 0.16 : 0.10)
-                            : (isHovered ? Color.primary.opacity(0.06) : Color.primary.opacity(0.03))
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        isSelected
-                            ? accent.opacity(isDark ? 0.75 : 0.65)
-                            : Color.primary.opacity(isHovered ? 0.20 : 0.10),
-                        lineWidth: isSelected ? 1.5 : 0.75
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            context.stroke(topPath, with: .color(AppTheme.accent), lineWidth: 1.1)
+            context.stroke(bottomPath, with: .color(AppTheme.textSecondary), lineWidth: 1.0)
         }
-        .buttonStyle(.plain)
+        .frame(width: 44, height: 22)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(AppTheme.subtleChipFill)
+        )
         .overlay(
             AlwaysActiveHoverDetector(
-                tooltipTitle: "\(palette.title) (\(palette.englishName))",
-                tooltipDetail: palette.subtitle
-            ) { hovering in
-                isHovered = hovering
-            }
+                tooltipTitle: "当前样式：\(style.title)",
+                tooltipDetail: "长截屏后点击「进入长图标注编辑」→ 左下角剪刀图标拖选折叠即可查看实效"
+            ) { _ in }
         )
     }
 }

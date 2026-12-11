@@ -81,8 +81,7 @@ flowchart TD
 | **工作流插件（扩展）** | `plugin.pin`（屏幕悬浮贴图与半透明叠图对比） | 可选开启 | 关闭后移除 `[📌]` 按钮；开启时默认置顶贴靠当前屏幕**右上角**（多贴图自动错位级联），顶部提供克制的半透明抓手栏提示「可拖动 · 滚轮调透明 · Esc 取消」；**实时拖动边界约束在 X/Y 轴最多允许对应宽高的一半被屏幕边缘截断**（防止误拖出屏幕外丢失），获焦后按 `Esc` / `⌘W` / 双击立即无痕销毁 |
 | **隐私插件（扩展）** | `plugin.smartRedact`（敏感信息一键智能打码） | 可选开启 | 关闭后隐藏脱敏按钮；开启时利用本地 `Vision` + 正则自动定位 Key/邮箱/手机号/IP 并生成可二次编辑的马赛克图元，并通过高于遮罩层级（`screenSaver + 1`）且**锚定在当前截图选区内部居中显示**的轻提示浮窗实时反馈扫描进度、命中数量或「未在选区内识别到敏感信息」 |
 | **调试插件（扩展）** | `plugin.inspector`（像素放大镜吸色与智能测距尺） | 可选开启 | 关闭后不渲染光标网格放大镜与边缘测距线；开启时支持像素级 `HEX` 吸色与元素间距自动测量 |
-| **美化插件（扩展）** | `plugin.backdrop`（窗口智能磁吸抠图与渐变衬底） | 可选开启 | 关闭后仅纯手动拉框输出；开启时支持光标自动识别独立窗口（可选去阴影）并一键套上圆角阴影渐变背景板 |
-| **工作流插件（扩展）** | `plugin.workbench`（独立工作台与 Combi Mode 拼图） | **默认开启** | 关闭后隐藏菜单栏工作台入口并清空内存工作台；开启后自动暂存每次区域截屏与长截屏，顶栏采用统一 `28×28` 纯图标风格（清空、截屏自动隐藏眼睛按钮、Combi Mode 切换，均带即时悬停说明），支持独立缩放窗口内缩略图拖拽排序、放大编辑（禁用二次拖动/长截屏/贴图/衬底，支持悬停多格式另存）与工作台内 Switch 控制的 Combi Mode（自由边沿磁吸动画 / `2×2`、`2×3`、`3×2`、`3×3` 网格模板拼图，Combi 下单击缩略图支持无工具栏放大预览） |
+| **工作流插件（扩展）** | `plugin.workbench`（独立工作台与 Combi Mode 拼图） | **默认开启** | 关闭后隐藏菜单栏工作台入口并清空内存工作台；开启后自动暂存每次区域截屏与长截屏，顶栏采用统一 `28×28` 纯图标风格（清空、截屏自动隐藏眼睛按钮、Combi Mode 切换，均带即时悬停说明），支持独立缩放窗口内缩略图拖拽排序、放大编辑（禁用二次拖动/长截屏/贴图，支持悬停多格式另存）与工作台内 Switch 控制的 Combi Mode（自由边沿磁吸动画 / `2×2`、`2×3`、`3×2`、`3×3` 网格模板拼图，Combi 下单击缩略图支持无工具栏放大预览） |
 | **结构提取（扩展）** | `plugin.tableExtract`（表格截图直转 Excel / Markdown） | 可选开启 | 关闭后隐藏 `[⊞ 提表格]`；开启时基于 `Vision` 文档结构解析行列并执行严格多行多列结构校验（拒绝普通单列段落/散落文本误判），同时输出 HTML / TSV 与 Markdown 表格至剪贴板；若当前选区不支持或未识别到有效表格，在选区内部直接弹出轻提示反馈 |
 | **视觉分割（扩展）** | `plugin.subjectLift`（一键主体免抠透明贴纸） | 可选开启 | 关闭后隐藏 `[✂️ 抠主体]` 且不调用神经网络分割；开启时基于 `VNGenerateForegroundInstanceMaskRequest` 输出透明底 Alpha PNG 至剪贴板 |
 
@@ -149,7 +148,6 @@ flowchart TD
 | 屏幕悬浮贴图 | `pin` | 钉在桌面最顶层 |
 | 智能隐私脱敏 | `eye.trianglebadge.exclamationmark` | 敏感信息自动遮蔽 |
 | 像素放大镜吸色 | `eyedropper.halffull` | 像素级取色与标尺检测 |
-| 窗口磁吸与衬底 | `macwindow` | 独立窗口识别与套壳美化 |
 | 撤销 / 重做 / 取消 / 确定 / 设置 | `arrow.uturn.backward` / `arrow.uturn.forward` / `xmark` / `checkmark` / `gearshape` | 标准系统通用操作符号 |
 
 工具栏（`FloatingToolbarView`）基于 `FeatureRegistry` 动态计算可见区块，**始终采用主流审美单行毛玻璃胶囊布局**，按 `标注与样式 | 采集与智能 | 输出确认` 三段组织，全局所有操作图标严格统一为 **`28×28pt`（`13.5pt` SF Symbol）纯图标态、悬停即时展示功能名称与简介**（`UniformIconButton` + `FloatingHoverTooltipManager`）：
@@ -252,7 +250,7 @@ Furlr/
 │       │   └── CaptureSessionCoordinator.swift # 截屏主状态机（会话代数防竞态、工具联动、插件分发）
 │       ├── CoreSettings/
 │       │   ├── PluggableFeature.swift      # 15 个可插拔模块声明式目录、SF Symbols 与快捷键定义
-│       │   ├── FeatureRegistry.swift       # 模块开关、依赖联动、默认样式与衬底风格持久化
+│       │   ├── FeatureRegistry.swift       # 模块开关、依赖联动与默认样式持久化
 │       │   ├── LaunchAtLoginService.swift  # SMAppService.mainApp 开机自启状态与审批引导
 │       │   └── SettingsCenterWindow.swift  # 设置中心（功能插拔+实时预览 / 热键录制与状态诊断 / 默认样式）
 │       ├── Hotkey/
@@ -264,7 +262,7 @@ Furlr/
 │       ├── OverlayUI/
 │       │   ├── SelectionGeometry.swift     # [核心底座] 8 控制点几何、屏幕边缘翻转避让纯计算模块
 │       │   ├── SelectionOverlayWindow.swift # [核心底座] 全屏冻结遮罩、窗口级快捷键转发与穿透切换
-│       │   ├── SelectionView.swift         # [核心底座] 选区拉框、8 控制点、磁吸高亮与吸色尺渲染
+│       │   ├── SelectionView.swift         # [核心底座] 选区拉框、8 控制点与吸色尺渲染
 │       │   ├── FloatingToolbarView.swift   # [动态插拔] 按 FeatureRegistry 实时裁剪的悬浮工具栏
 │       │   ├── ToolbarTooltipSupport.swift # [交互增强] .activeAlways 顶层工具栏悬浮提示气泡与定位几何
 │       │   ├── ToolCursorFactory.swift     # [交互增强] 马赛克棋盘格/步骤序号/文字等工具感知 Retina 光标
@@ -281,7 +279,6 @@ Furlr/
 │       │   ├── PinOverlayPlugin.swift      # [M5] 右上角默认悬浮贴图（可拖动顶栏、滚轮透明度、Esc 取消）
 │       │   ├── SmartRedactPlugin.swift     # [M5] Vision + NSDataDetector + Regex 敏感信息智能打码
 │       │   ├── PixelInspectorPlugin.swift  # [M5] 内存像素 HEX 吸色、边缘精确放大镜与四向测距尺
-│       │   ├── BackdropPlugin.swift        # [M5] 窗口磁吸无阴影抠图与 4 套克制原生圆角阴影衬底
 │       │   ├── Workbench/                  # [工作台插件] 独立工作台窗口、放大标注编辑器与 Combi Mode 拼图引擎
 │       │   │   ├── WorkbenchModel.swift
 │       │   │   ├── WorkbenchCombiEngine.swift
@@ -301,7 +298,7 @@ Furlr/
     ├── AnnotationDocumentTests.swift       # 5 类标注、二次编辑、序号重排与惰性马赛克测试
     ├── ScrollStitcherTests.swift           # 纵向位移拼接、顶底栏去重、防回滚与 HUD 避让测试
     ├── MemoryStressTests.swift             # 零循环引用与 30 轮高分压测内存回落验证
-    ├── ExtensionPluginsTests.swift         # M5 离线 OCR/QR、智能脱敏、吸色测距、衬底与贴图测试
+    ├── ExtensionPluginsTests.swift         # M5 离线 OCR/QR、智能脱敏、吸色测距与贴图测试
     ├── AIVisionTranslateTests.swift        # M6 表格结构提取、非表格拒绝校验与透明通道抠图裁切测试
     ├── WorkbenchTests.swift                # 工作台生命周期、Combi Mode 布局校验、磁吸几何与宫格拼接测试
     ├── ClipboardImageTests.swift           # 剪贴板图片读取、直接标注/贴图、贴图转标注与多热键测试
@@ -331,7 +328,7 @@ Furlr/
 | :--- | :--- | :--- | :--- |
 | 菜单栏常驻与开机自启 | `AppKit`, `ServiceManagement` | `NSStatusBar.system`, `SMAppService.mainApp` | `LSUIElement = YES` 原生隐藏 Dock 图标 |
 | 全局热键（默认 `⌘A`） | `Carbon.HIToolbox` | `RegisterEventHotKey`, `InstallEventHandler(GetEventDispatcherTarget())` | 免辅助功能权限；使用 `GetEventDispatcherTarget()` 与失焦/休眠唤醒自愈机制防止热键失效；仅在文字输入、热键录制或使用默认 `⌘A` 且设置/编辑器获焦时临时挂起 |
-| 多屏静帧抓取 & 窗口磁吸无阴影抠图 | `ScreenCaptureKit`, `CoreGraphics` | `SCScreenshotManager.captureImage`, `SCShareableContent`, `SCStreamConfiguration.ignoreShadowsSingleWindow` | 直接通过 `SCShareableContent` 校验录屏权限避免旧版预检误报；原生支持单窗口无阴影独立截取与多显示器原始色彩空间保留（打包脚本支持自动复用本地代码签名证书以保持 macOS TCC 权限稳定） |
+| 多屏静帧抓取 | `ScreenCaptureKit`, `CoreGraphics` | `SCScreenshotManager.captureImage`, `SCShareableContent` | 直接通过 `SCShareableContent` 校验录屏权限避免旧版预检误报；原生支持多显示器原始色彩空间保留（打包脚本支持自动复用本地代码签名证书以保持 macOS TCC 权限稳定） |
 | 手动长截屏穿透与拼接 | `AppKit`, `ScreenCaptureKit`, `Vision` | `NSWindow.ignoresMouseEvents`, `SCStream`, `VNTranslationalImageRegistrationRequest(targetedCIImage:)` | 原生鼠标滚轮穿透，Apple Silicon 硬件加速计算帧间位移 |
 | 矢量标注、正片叠底高亮与惰性马赛克 | `CoreGraphics`, `CoreText`, `CoreImage` | `CGContext`, `CGBlendMode.multiply`, `NSTextView`, `CIFilter.pixellate()` | 纯内存矢量合成，马赛克仅在模块开启且首次绘制时惰性生成滤镜层 |
 | 离线 OCR 与二维码直读 | `Vision` | `VNRecognizeTextRequest` (`.accurate`), `VNDetectBarcodesRequest` | 原生支持中英混排离线高精度识别（含任意扫描版/加密 PDF 屏幕画面） |
@@ -355,4 +352,4 @@ Furlr/
 7. **悬停多格式另存为（PNG / JPG / JPEG）**：新建 `HoverSaveFormatButton` 与 `HoverSaveFormatMenuManager`，悬停保存图标即刻展示 `PNG | JPG | JPEG` 选项（点击图标默认 PNG），并同步拓展至工作台右键菜单与悬浮贴图右键菜单。
 8. **OCR 识别成功轻提示 UI 升级**：将 `FeedbackToastHUD` 升级为圆润胶囊样式，以发丝分隔线 + 低饱和度无框 Accent 浅底按钮替代非激活窗下发白突兀的 `.borderedProminent` 按钮。
 9. **根治概率性非人为关闭/闪退 Bug**：通过排查 macOS 崩溃日志（`Furlr-*.ips`）定位到 `SelectionOverlayWindow.keyDown(with:)` 与 `SelectionView.keyDown(with:)` 在按下未绑定快捷键时产生响应链无限递归导致 `EXC_BAD_ACCESS` 栈溢出；分离 `SelectionView.handleKeyDown(_:) -> Bool` 并加入 `firstResponder !== selectionView` 与 `isForwardingKeyDown` 重入锁，同时在 `AppDelegate` 中禁用系统自动/突发终止与关窗退出策略，彻底消除闪退与异常退出。
-10. **剪贴板图片直接进标注 / 悬浮贴图**：新增 `ClipboardImageReader` 无损读取剪贴板位图与访达图片文件（自动校正 EXIF 旋转与 Retina DPI，忽略非图片文件图标）；升级 `LongImageEditorWindow` 支持剪贴板/贴图居中自适应缩放、`⌘±`/`⌘0` 缩放、渐变衬底与 `⇧⌘P` 转悬浮贴图；在菜单栏、设置中心（可选全局热键）、悬浮贴图（`⌘E`/右键转标注）与工作台（`⌘V` 粘贴、卡片右键悬浮贴图）全链路打通。
+10. **剪贴板图片直接进标注 / 悬浮贴图**：新增 `ClipboardImageReader` 无损读取剪贴板位图与访达图片文件（自动校正 EXIF 旋转与 Retina DPI，忽略非图片文件图标）；升级 `LongImageEditorWindow` 支持剪贴板/贴图居中自适应缩放、`⌘±`/`⌘0` 缩放与 `⇧⌘P` 转悬浮贴图；在菜单栏、设置中心（可选全局热键）、悬浮贴图（`⌘E`/右键转标注）与工作台（`⌘V` 粘贴、卡片右键悬浮贴图）全链路打通。

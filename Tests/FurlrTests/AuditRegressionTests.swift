@@ -139,20 +139,6 @@ struct AuditRegressionTests {
         #expect(manager.isRegistered)
     }
 
-    @Test("FeatureRegistry persists backdropPreset cleanly")
-    @MainActor
-    func backdropPresetPersistence() {
-        let suiteName = "com.furlr.backdrop.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let writer = FeatureRegistry(defaults: defaults)
-        writer.backdropPreset = .slateGraphite
-
-        let reader = FeatureRegistry(defaults: defaults)
-        #expect(reader.backdropPreset == .slateGraphite)
-    }
-
     @Test("SelectionView exits creating mode before firing onSelectionCommitted so toolbar appears immediately")
     @MainActor
     func toolbarVisibleImmediatelyOnSelectionCommit() throws {
@@ -434,9 +420,9 @@ struct AuditRegressionTests {
 
         hud.show(message: "已复制到剪贴板", onScreen: screen)
         let shortFrame = try #require(hud.activePanelFrame)
-        // Compact capsule (~170-260pt) + 56pt horizontal shadow inset -> well below 400pt
-        #expect(shortFrame.width >= 200 && shortFrame.width <= 380)
-        #expect(shortFrame.height >= 90 && shortFrame.height <= 130)
+        // Compact native pill (~136-240pt) + 36pt horizontal shadow inset
+        #expect(shortFrame.width >= 165 && shortFrame.width <= 340)
+        #expect(shortFrame.height >= 58 && shortFrame.height <= 96)
 
         hud.show(
             message: "已识别 128 字并复制",
@@ -449,13 +435,13 @@ struct AuditRegressionTests {
         #expect(actionFrame.width > shortFrame.width)
 
         hud.show(
-            message: "这是一条非常长的错误提示信息用于验证顶部灵动悬浮胶囊在超长文本下会自动换行并严格限制最大宽度不会撑破屏幕边界",
+            message: "这是一条非常长的错误提示信息用于验证顶部悬浮提示在超长文本下会自动换行并严格限制最大宽度不会撑破屏幕边界",
             symbol: "exclamationmark.triangle",
             onScreen: screen
         )
         let longFrame = try #require(hud.activePanelFrame)
-        // 520pt max capsule width + 56pt horizontal shadow inset = 576pt upper bound
-        #expect(longFrame.width <= 584)
+        // 500pt max capsule width + 36pt horizontal shadow inset = 536pt upper bound
+        #expect(longFrame.width <= 548)
 
         hud.dismissImmediately()
         #expect(hud.activePanelFrame == nil)
@@ -688,7 +674,6 @@ struct AuditRegressionTests {
             activeColor: .red,
             activeStrokeWidth: .medium,
             activeFontSize: 16,
-            activeBackdropPreset: .studioMist,
             canUndo: true,
             canRedo: true,
             activePluginFeatures: [],

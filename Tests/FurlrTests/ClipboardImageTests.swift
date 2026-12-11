@@ -262,7 +262,7 @@ struct ClipboardImageTests {
         #expect(editor.sourceKind == .clipboardImage(filename: nil))
         #expect(LongImageEditorWindow.disabledActionPlugins(for: .clipboardImage(filename: nil)) == [.livePin])
         #expect(LongImageEditorWindow.disabledActionPlugins(for: .pinnedImage) == [.livePin])
-        #expect(LongImageEditorWindow.disabledActionPlugins(for: .longScreenshot) == [.pin, .backdrop, .livePin])
+        #expect(LongImageEditorWindow.disabledActionPlugins(for: .longScreenshot) == [.pin, .livePin])
 
         editor.closeAndRelease()
         #expect(coordinator.activeImageEditorWindow == nil)
@@ -442,8 +442,9 @@ struct ClipboardImageTests {
         let initialToolbar = try #require(editor.toolbarFrameInContentView)
         let scrollFrame = editor.scrollViewFrameInContentView
 
-        // Full toolbar (all plugins enabled) must never be clipped and must be centered horizontally
-        #expect(initialToolbar.width > 550)
+        // Full toolbar (all plugins enabled) switches to compact two-row dock, never clips, and stays centered
+        #expect(initialToolbar.width > 340 && initialToolbar.width <= 460)
+        #expect(initialToolbar.height >= 64)
         #expect(contentBounds.width >= initialToolbar.width + 48)
         #expect(editor.contentMinSize.width >= initialToolbar.width + 48)
         #expect(initialToolbar.minX >= 24)

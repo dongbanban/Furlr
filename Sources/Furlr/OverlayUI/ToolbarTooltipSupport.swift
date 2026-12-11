@@ -101,23 +101,19 @@ public struct ToolbarTooltipBubbleView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(text)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(AppTheme.textPrimary)
                 .lineLimit(1)
             if let detail, !detail.isEmpty {
                 Text(detail)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.textSecondary)
                     .lineLimit(2)
             }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 2)
+        .furlrFloatingGlass(cornerRadius: 7)
+        .shadow(color: Color.black.opacity(0.20), radius: 6, x: 0, y: 2)
         .fixedSize()
         .furlrThemed()
     }
@@ -207,6 +203,7 @@ public final class FloatingHoverTooltipManager {
             tooltipPanel.contentView = host
             panel = tooltipPanel
         }
+        tooltipPanel.appearance = AppTheme.appearanceMode.nsAppearance
         host.frame = CGRect(origin: .zero, size: frame.size)
         tooltipPanel.orderFrontRegardless()
     }
@@ -350,6 +347,7 @@ public final class HoverSaveFormatMenuManager {
             menuPanel.contentView = host
             panel = menuPanel
         }
+        menuPanel.appearance = AppTheme.appearanceMode.nsAppearance
         host.frame = CGRect(origin: .zero, size: frame.size)
         menuPanel.orderFrontRegardless()
     }
@@ -373,11 +371,11 @@ private struct HoverSaveFormatMenuContentView: View {
     @State private var hoveredFormat: ImageExportFormat?
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 4) {
             Text("另存为")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(AppTheme.textSecondary)
+                .padding(.leading, 5)
                 .padding(.trailing, 2)
 
             ForEach(ImageExportFormat.allCases) { format in
@@ -387,12 +385,12 @@ private struct HoverSaveFormatMenuContentView: View {
                 } label: {
                     Text(format.displayTitle)
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(isHovered ? Color.white : Color.primary)
+                        .foregroundStyle(isHovered ? Color.white : AppTheme.textPrimary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isHovered ? AppTheme.accentFill : Color.primary.opacity(0.06))
+                                .fill(isHovered ? AppTheme.accentFill : AppTheme.subtleChipFill)
                         )
                 }
                 .buttonStyle(.plain)
@@ -409,12 +407,8 @@ private struct HoverSaveFormatMenuContentView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 3)
+        .furlrFloatingGlass(cornerRadius: 9)
+        .shadow(color: Color.black.opacity(0.22), radius: 8, x: 0, y: 3)
         .fixedSize()
         .overlay(
             AlwaysActiveHoverDetector { inside in
@@ -799,20 +793,12 @@ public struct UniformIconButton: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
-                        .fill(isProminentTone && isHovered && !isDisabled ? Color.white.opacity(0.22) : Color.clear)
+                        .fill(isProminentTone && isHovered && !isDisabled ? Color.black.opacity(0.10) : Color.clear)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: isProminentTone ? 1.0 : 0.5)
+                        .strokeBorder(borderColor, lineWidth: 0.5)
                 )
-                .shadow(
-                    color: prominentHoverShadowColor,
-                    radius: 5,
-                    x: 0,
-                    y: 1
-                )
-                .scaleEffect(isProminentTone && isHovered && !isDisabled ? 1.05 : 1.0)
-                .animation(.easeOut(duration: 0.10), value: isHovered)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -831,29 +817,17 @@ public struct UniformIconButton: View {
         tone == .accentProminent || tone == .destructiveProminent
     }
 
-    private var prominentHoverShadowColor: Color {
-        guard isHovered, !isDisabled else { return .clear }
-        switch tone {
-        case .accentProminent:
-            return AppTheme.accentGlow.opacity(0.45)
-        case .destructiveProminent:
-            return Color.red.opacity(0.42)
-        case .standard, .destructive:
-            return .clear
-        }
-    }
-
     private var foregroundColor: Color {
         if isDisabled {
-            return Color.secondary.opacity(0.42)
+            return AppTheme.textDisabled
         }
         switch tone {
         case .accentProminent, .destructiveProminent:
             return .white
         case .destructive:
-            return isHovered ? Color.red : Color.primary
+            return isHovered ? Color.red : AppTheme.textPrimary
         case .standard:
-            return isSelected ? AppTheme.accent : Color.primary
+            return isSelected ? AppTheme.accent : AppTheme.textPrimary
         }
     }
 
@@ -864,28 +838,20 @@ public struct UniformIconButton: View {
         case .destructiveProminent:
             return isDisabled ? Color.primary.opacity(0.07) : Color.red
         case .destructive:
-            return isHovered && !isDisabled ? Color.red.opacity(0.15) : Color.clear
+            return isHovered && !isDisabled ? Color.red.opacity(0.12) : Color.clear
         case .standard:
             if isSelected {
-                return AppTheme.accent.opacity(isHovered && !isDisabled ? 0.24 : 0.16)
+                return AppTheme.accent.opacity(isHovered && !isDisabled ? 0.20 : 0.14)
             }
-            return isHovered && !isDisabled ? Color.primary.opacity(0.13) : Color.clear
+            return isHovered && !isDisabled ? Color.primary.opacity(0.09) : Color.clear
         }
     }
 
     private var borderColor: Color {
         if tone == .standard, isSelected, !isDisabled {
-            return AppTheme.accent.opacity(isHovered ? 0.42 : 0.24)
+            return AppTheme.accent.opacity(0.28)
         }
-        guard isHovered, !isDisabled else { return .clear }
-        switch tone {
-        case .accentProminent, .destructiveProminent:
-            return Color.white.opacity(0.45)
-        case .destructive:
-            return Color.red.opacity(0.28)
-        case .standard:
-            return Color.primary.opacity(0.18)
-        }
+        return .clear
     }
 }
 
@@ -912,7 +878,7 @@ public struct HoverSaveFormatButton: View {
         } label: {
             Image(systemName: "square.and.arrow.down")
                 .font(.system(size: AppIconButtonMetrics.symbolSize, weight: .medium))
-                .foregroundStyle(.primary)
+                .foregroundStyle(AppTheme.textPrimary)
                 .frame(width: AppIconButtonMetrics.width, height: AppIconButtonMetrics.height)
                 .background(
                     RoundedRectangle(cornerRadius: AppIconButtonMetrics.cornerRadius, style: .continuous)

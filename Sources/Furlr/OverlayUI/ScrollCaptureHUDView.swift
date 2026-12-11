@@ -76,9 +76,10 @@ public struct ScrollCaptureHUDView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("手动纵向长截屏")
                         .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
                     Text(model.statusText)
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
                 Spacer(minLength: 0)
             }
@@ -105,10 +106,10 @@ public struct ScrollCaptureHUDView: View {
                     VStack(spacing: 6) {
                         Image(systemName: "arrow.down.circle")
                             .font(.system(size: 20))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.textSecondary)
                         Text("滚动目标窗口开始拼接")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
             }
@@ -149,7 +150,7 @@ public struct ScrollCaptureHUDView: View {
                 UniformIconButton(
                     symbol: "pencil.and.outline",
                     tooltipTitle: "进入长图标注编辑",
-                    tooltipDetail: "完成后可对拼接长图添加标注或 AI 处理",
+                    tooltipDetail: "完成后可对拼接长图进行标注或折叠裁切",
                     action: onEdit
                 )
 
@@ -166,12 +167,8 @@ public struct ScrollCaptureHUDView: View {
         }
         .padding(12)
         .frame(width: 236)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 4)
+        .furlrFloatingGlass(cornerRadius: 12)
+        .shadow(color: Color.black.opacity(0.22), radius: 12, x: 0, y: 4)
         .furlrThemed()
     }
 }
@@ -219,6 +216,7 @@ public final class ScrollCaptureHUDPanel: NSPanel {
         self.hidesOnDeactivate = false
         self.isReleasedWhenClosed = false
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        self.appearance = AppTheme.appearanceMode.nsAppearance
 
         let root = ScrollCaptureHUDView(
             model: model,

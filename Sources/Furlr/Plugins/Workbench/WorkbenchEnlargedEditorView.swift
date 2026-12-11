@@ -91,7 +91,7 @@ private final class CenteredClipView: NSClipView {
 }
 
 /// AppKit host view providing zoomed image editing, non-draggable annotation creation,
-/// filtered floating toolbar (no pointer, scroll capture, pin, or backdrop), and AI/OCR plugins.
+/// filtered floating toolbar (no pointer, scroll capture, pin, or live pin), and AI/OCR plugins.
 @MainActor
 public final class WorkbenchEnlargedEditorContainerView: NSView {
     public private(set) var currentItemID: UUID
@@ -120,7 +120,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
     private var activeTasks: [Task<Void, Never>] = []
     private var hasPerformedInitialFit: Bool = false
 
-    private static let disabledPlugins: Set<PluggableFeature> = [.pin, .backdrop, .livePin]
+    private static let disabledPlugins: Set<PluggableFeature> = [.pin, .livePin]
 
     public init(
         item: WorkbenchItem,
@@ -752,11 +752,22 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
 
     private func layoutToolbarFrame() {
         guard let host = toolbarHostView else { return }
+        host.invalidateIntrinsicContentSize()
         host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
+        var size = host.fittingSize
+        if size.width <= 0 || size.height <= 0 {
+            size = host.intrinsicContentSize
+        }
+        let dockHeight = max(66.0, ceil(size.height) + 24.0)
+        scrollView.frame = CGRect(
+            x: 0,
+            y: dockHeight,
+            width: bounds.width,
+            height: max(120, bounds.height - dockHeight)
+        )
         host.frame = CGRect(
             x: max(12, (bounds.width - size.width) / 2.0).rounded(),
-            y: 12,
+            y: max(12, ((dockHeight - size.height) / 2.0).rounded()),
             width: size.width,
             height: size.height
         )

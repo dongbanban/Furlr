@@ -39,6 +39,7 @@ public final class DelayedCaptureCountdownHUD {
         let targetFrame = screenFrame ?? Self.activeScreenVisibleFrame()
 
         if let existingPanel = panel, let host = hostingView {
+            existingPanel.appearance = AppTheme.appearanceMode.nsAppearance
             host.rootView = view
             host.layoutSubtreeIfNeeded()
             let size = host.fittingSize
@@ -70,6 +71,7 @@ public final class DelayedCaptureCountdownHUD {
         hudPanel.isReleasedWhenClosed = false
         hudPanel.animationBehavior = .none
         hudPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        hudPanel.appearance = AppTheme.appearanceMode.nsAppearance
         hudPanel.contentView = host
 
         self.panel = hudPanel
@@ -140,11 +142,11 @@ private struct DelayedCountdownPillView: View {
                     .foregroundStyle(AppTheme.accent)
                 Text("秒后定格屏幕")
                     .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(AppTheme.textPrimary)
             }
 
             Rectangle()
-                .fill(Color.primary.opacity(0.14))
+                .fill(AppTheme.floatingGlassBorder)
                 .frame(width: 0.5, height: 14)
 
             Button {
@@ -152,12 +154,12 @@ private struct DelayedCountdownPillView: View {
             } label: {
                 Text("取消")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(isCancelHovered ? Color.red : Color.secondary)
+                    .foregroundStyle(isCancelHovered ? Color.red : AppTheme.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(isCancelHovered ? Color.red.opacity(0.12) : Color.primary.opacity(0.06))
+                            .fill(isCancelHovered ? Color.red.opacity(0.14) : AppTheme.subtleChipFill)
                     )
             }
             .buttonStyle(.plain)
@@ -167,12 +169,8 @@ private struct DelayedCountdownPillView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule(style: .continuous))
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
-        )
-        .shadow(color: Color.black.opacity(0.16), radius: 10, x: 0, y: 4)
+        .furlrFloatingCapsuleGlass()
+        .shadow(color: Color.black.opacity(0.20), radius: 10, x: 0, y: 4)
         .fixedSize()
         .padding(8)
         .furlrThemed()

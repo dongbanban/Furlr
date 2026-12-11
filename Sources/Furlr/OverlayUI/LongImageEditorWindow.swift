@@ -78,7 +78,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private var activeFontSize: CGFloat
     private var activeTextStyle: TextAnnotationStyle
     private var isInspectorActive: Bool = false
-    private var isBackdropActive: Bool = false
     private var isWatermarkActive: Bool = false
     private var isFoldCutMode: Bool = false
     private var foldUndoStack: [FoldSnapshot] = []
@@ -100,7 +99,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     public static func disabledActionPlugins(for sourceKind: ImageEditorSourceKind) -> Set<PluggableFeature> {
         switch sourceKind {
         case .longScreenshot:
-            return [.pin, .backdrop, .livePin]
+            return [.pin, .livePin]
         case .clipboardImage, .pinnedImage:
             return [.livePin]
         }
@@ -728,9 +727,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             isInspectorActive = false
             documentContainerView.inspectorEngine = nil
         }
-        if !registry.isEnabled(.backdrop) && isBackdropActive {
-            isBackdropActive = false
-        }
         if !registry.isEnabled(.watermark) && isWatermarkActive {
             isWatermarkActive = false
         }
@@ -800,16 +796,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             documentContainerView.inspectorEngine = isInspectorActive ? stitchedImage.flatMap { PixelInspectorEngine(image: $0) } : nil
             documentContainerView.refreshCursorForCurrentMouseLocation()
             refreshToolbar()
-        case .backdrop:
-            isBackdropActive.toggle()
-            if isBackdropActive {
-                FeedbackToastHUD.shared.show(
-                    message: "已启用「\(registry.backdropPreset.title)」渐变衬底",
-                    symbol: PluggableFeature.backdrop.symbolName,
-                    onScreen: screen?.visibleFrame
-                )
-            }
-            refreshToolbar()
         case .watermark:
             isWatermarkActive.toggle()
             FeedbackToastHUD.shared.show(
@@ -842,7 +828,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
 
     private func renderCurrentOutput() -> (image: CGImage, logicalSize: CGSize)? {
         guard var output = renderCurrentComposited() else { return nil }
-        var outputLogicalSize = logicalSize
         if isWatermarkActive,
            registry.isEnabled(.watermark),
            let stamped = WatermarkPlugin.applyWatermark(
@@ -852,25 +837,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
            ) {
             output = stamped
         }
-        if isBackdropActive,
-           registry.isEnabled(.backdrop),
-           !disabledActionPlugins.contains(.backdrop) {
-            let padding: CGFloat = 28
-            if let framed = BackdropPlugin.composeBackdrop(
-                around: output,
-                preset: registry.backdropPreset,
-                paddingPoints: padding,
-                cornerRadiusPoints: 12,
-                scaleFactor: scaleFactor
-            ) {
-                output = framed
-                outputLogicalSize = CGSize(
-                    width: outputLogicalSize.width + padding * 2,
-                    height: outputLogicalSize.height + padding * 2
-                )
-            }
-        }
-        return (output, outputLogicalSize)
+        return (output, logicalSize)
     }
 
     private func runOCRPlugin() {
@@ -999,9 +966,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if isInspectorActive {
             activePlugins.insert(.inspector)
         }
-        if isBackdropActive {
-            activePlugins.insert(.backdrop)
-        }
         if isWatermarkActive {
             activePlugins.insert(.watermark)
         }
@@ -1048,11 +1012,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
                 }
                 self.refreshToolbar()
             },
-            onSelectBackdropPreset: { [weak self] preset in
-                guard let self else { return }
-                self.registry.backdropPreset = preset
-                self.refreshToolbar()
-            },
             onTriggerScrollCapture: {},
             onTriggerActionPlugin: { [weak self] plugin in
                 self?.triggerActionPlugin(plugin)
@@ -1084,7 +1043,6 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
             activeTextStyle: activeTextStyle,
-            activeBackdropPreset: registry.backdropPreset,
             canUndo: doc.canUndo || !foldUndoStack.isEmpty,
             canRedo: doc.canRedo || !foldRedoStack.isEmpty,
             activePluginFeatures: activePlugins,
@@ -1278,12 +1236,8 @@ private struct LongImageEditorBottomBarView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 5)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                )
-                .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+                .furlrFloatingGlass(cornerRadius: 11)
+                .shadow(color: Color.black.opacity(0.20), radius: 8, x: 0, y: 3)
             }
 
             toolbar
