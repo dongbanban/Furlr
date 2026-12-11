@@ -14,11 +14,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var statusItem: NSStatusItem?
     private let statusMenu = NSMenu()
     private var captureMenuItem: NSMenuItem?
+    private var delayedCaptureMenuItem: NSMenuItem?
+    private var delayedCaptureSubmenuItems: [Int: NSMenuItem] = [:]
+    private var cancelDelayedCaptureSeparator: NSMenuItem?
+    private var cancelDelayedCaptureMenuItem: NSMenuItem?
     private var annotateClipboardMenuItem: NSMenuItem?
     private var pinClipboardMenuItem: NSMenuItem?
     private var workbenchMenuItem: NSMenuItem?
     private var unlockPinClickThroughMenuItem: NSMenuItem?
     private var closeAllPinsMenuItem: NSMenuItem?
+    private var closeAllLivePinsMenuItem: NSMenuItem?
     private var pauseHotkeyMenuItem: NSMenuItem?
     private var resignActiveObserver: NSObjectProtocol?
     private var systemWakeObserver: NSObjectProtocol?
@@ -30,7 +35,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let hotkeyManager = HotkeyManager(
             spec: registry.hotkeySpec,
             annotateClipboardSpec: registry.annotateClipboardHotkeySpec,
-            pinClipboardSpec: registry.pinClipboardHotkeySpec
+            pinClipboardSpec: registry.pinClipboardHotkeySpec,
+            delayedCaptureSpec: registry.delayedCaptureHotkeySpec
         )
         self.registry = registry
         self.hotkeyManager = hotkeyManager
@@ -78,7 +84,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         coordinator.tearDownAllTransientWindows()
         workbenchController.tearDownAndClear()
         PinOverlayManager.shared.onOpenInEditor = nil
+        PinOverlayManager.shared.onSendToWorkbench = nil
         PinOverlayManager.shared.closeAll()
+        LivePinManager.shared.onOpenInEditor = nil
+        LivePinManager.shared.onSendToWorkbench = nil
+        LivePinManager.shared.closeAll()
+        DelayedCaptureCountdownHUD.shared.dismissImmediately()
         OCRTextPreviewWindowController.shared.close()
         FeedbackToastHUD.shared.dismissImmediately()
         FloatingHoverTooltipManager.shared.tearDown()
@@ -126,6 +137,39 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         captureItem.target = self
         statusMenu.addItem(captureItem)
         self.captureMenuItem = captureItem
+
+        let delayedItem = NSMenuItem(title: "延时截屏", action: nil, keyEquivalent: "")
+        let timerImg = NSImage(systemSymbolName: "timer", accessibilityDescription: "延时截屏")
+        timerImg?.isTemplate = true
+        delayedItem.image = timerImg
+        let delayedSubmenu = NSMenu(title: "延时截屏")
+        for seconds in [3, 5, 10] {
+            let sub = NSMenuItem(
+                title: "\(seconds) 秒后截屏",
+                action: #selector(handleStartDelayedCapture(_:)),
+                keyEquivalent: ""
+            )
+            sub.target = self
+            sub.tag = seconds
+            delayedSubmenu.addItem(sub)
+            delayedCaptureSubmenuItems[seconds] = sub
+        }
+        let cancelSep = NSMenuItem.separator()
+        cancelSep.isHidden = true
+        self.cancelDelayedCaptureSeparator = cancelSep
+        let cancelDelayedItem = NSMenuItem(
+            title: "取消当前倒计时",
+            action: #selector(handleCancelDelayedCapture),
+            keyEquivalent: ""
+        )
+        cancelDelayedItem.target = self
+        cancelDelayedItem.isHidden = true
+        delayedSubmenu.addItem(cancelSep)
+        delayedSubmenu.addItem(cancelDelayedItem)
+        self.cancelDelayedCaptureMenuItem = cancelDelayedItem
+        delayedItem.submenu = delayedSubmenu
+        statusMenu.addItem(delayedItem)
+        self.delayedCaptureMenuItem = delayedItem
 
         let annotateClipItem = NSMenuItem(
             title: "标注剪贴板图片",
@@ -176,6 +220,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         statusMenu.addItem(closePinsItem)
         self.closeAllPinsMenuItem = closePinsItem
 
+        let closeLivePinsItem = NSMenuItem(title: "关闭全部实时悬浮窗", action: #selector(handleCloseAllLivePins), keyEquivalent: "")
+        closeLivePinsItem.target = self
+        let liveExitImg = NSImage(systemSymbolName: "pip.exit", accessibilityDescription: "关闭全部实时悬浮窗")
+        liveExitImg?.isTemplate = true
+        closeLivePinsItem.image = liveExitImg
+        statusMenu.addItem(closeLivePinsItem)
+        self.closeAllLivePinsMenuItem = closeLivePinsItem
+
         let pauseItem = NSMenuItem(title: "临时挂起全局热键", action: #selector(handleTogglePauseHotkey), keyEquivalent: "")
         pauseItem.target = self
         statusMenu.addItem(pauseItem)
@@ -222,6 +274,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             captureMenuItem?.title = "区域截屏（\(shortcut)）"
         }
 
+        if let remaining = coordinator.pendingDelayedCaptureSecondsRemaining {
+            delayedCaptureMenuItem?.title = "延时截屏（倒计时 \(remaining) 秒…）"
+            cancelDelayedCaptureSeparator?.isHidden = false
+            cancelDelayedCaptureMenuItem?.isHidden = false
+            cancelDelayedCaptureMenuItem?.title = "取消当前倒计时（剩余 \(remaining) 秒）"
+        } else if let delayedSpec = registry.delayedCaptureHotkeySpec {
+            delayedCaptureMenuItem?.title = "延时截屏（\(delayedSpec.displayString)）"
+            cancelDelayedCaptureSeparator?.isHidden = true
+            cancelDelayedCaptureMenuItem?.isHidden = true
+        } else {
+            delayedCaptureMenuItem?.title = "延时截屏"
+            cancelDelayedCaptureSeparator?.isHidden = true
+            cancelDelayedCaptureMenuItem?.isHidden = true
+        }
+        for (seconds, subItem) in delayedCaptureSubmenuItems {
+            subItem.state = (seconds == registry.delayedCaptureSeconds) ? .on : .off
+        }
+
         if let annotateSpec = registry.annotateClipboardHotkeySpec {
             annotateClipboardMenuItem?.title = "标注剪贴板图片（\(annotateSpec.displayString)）"
         } else {
@@ -245,7 +315,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let pinCount = PinOverlayManager.shared.activePins.count
         closeAllPinsMenuItem?.isHidden = (pinCount == 0)
         closeAllPinsMenuItem?.title = "关闭全部悬浮贴图（\(pinCount) 张）"
-        unlockPinClickThroughMenuItem?.isHidden = !PinOverlayManager.shared.hasClickThroughPins
+
+        let livePinCount = LivePinManager.shared.activeWindows.count
+        closeAllLivePinsMenuItem?.isHidden = (livePinCount == 0)
+        closeAllLivePinsMenuItem?.title = "关闭全部实时悬浮窗（\(livePinCount) 个）"
+
+        let hasAnyClickThrough = PinOverlayManager.shared.hasClickThroughPins || LivePinManager.shared.hasClickThroughWindows
+        unlockPinClickThroughMenuItem?.isHidden = !hasAnyClickThrough
     }
 
     private func setupWorkbenchBindings() {
@@ -271,12 +347,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         coordinator.onAreaCaptureSucceeded = sendToWorkbench
         coordinator.onSendToWorkbench = sendToWorkbench
 
-        if registry.isEnabled(.workbench) {
-            PinOverlayManager.shared.onSendToWorkbench = sendToWorkbench
-        } else {
-            PinOverlayManager.shared.onSendToWorkbench = nil
-        }
-        PinOverlayManager.shared.onOpenInEditor = { [weak self] image, logicalSize, scaleFactor in
+        let openPinnedInEditor: (CGImage, CGSize, CGFloat) -> Void = { [weak self] image, logicalSize, scaleFactor in
             self?.coordinator.openImageForAnnotation(
                 image,
                 logicalSize: logicalSize,
@@ -284,7 +355,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 sourceKind: .pinnedImage
             )
         }
+
+        if registry.isEnabled(.workbench) {
+            PinOverlayManager.shared.onSendToWorkbench = sendToWorkbench
+            LivePinManager.shared.onSendToWorkbench = sendToWorkbench
+        } else {
+            PinOverlayManager.shared.onSendToWorkbench = nil
+            LivePinManager.shared.onSendToWorkbench = nil
+        }
+        PinOverlayManager.shared.onOpenInEditor = openPinnedInEditor
         PinOverlayManager.shared.onPinsChanged = { [weak self] in
+            self?.refreshMenuLabels()
+        }
+        LivePinManager.shared.onOpenInEditor = openPinnedInEditor
+        LivePinManager.shared.onWindowsChanged = { [weak self] in
             self?.refreshMenuLabels()
         }
 
@@ -293,8 +377,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             let enabled = self.registry.isEnabled(.workbench)
             if enabled {
                 PinOverlayManager.shared.onSendToWorkbench = sendToWorkbench
+                LivePinManager.shared.onSendToWorkbench = sendToWorkbench
             } else {
                 PinOverlayManager.shared.onSendToWorkbench = nil
+                LivePinManager.shared.onSendToWorkbench = nil
             }
             if enabled != self.lastWorkbenchEnabled {
                 self.lastWorkbenchEnabled = enabled
@@ -325,6 +411,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
             self?.hotkeyManager.updatePinClipboardSpec(newSpec)
             self?.refreshMenuLabels()
         }
+        registry.onDelayedCaptureHotkeyChanged = { [weak self] newSpec in
+            self?.hotkeyManager.updateDelayedCaptureSpec(newSpec)
+            self?.refreshMenuLabels()
+        }
         hotkeyManager.onTrigger = { [weak self] in
             self?.coordinator.beginCaptureSession()
         }
@@ -334,10 +424,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
         hotkeyManager.onTriggerPinClipboard = { [weak self] in
             self?.coordinator.pinClipboardImage()
         }
+        hotkeyManager.onTriggerDelayedCapture = { [weak self] in
+            self?.coordinator.beginDelayedCaptureSession()
+        }
     }
 
     @objc private func handleStartCapture() {
         coordinator.beginCaptureSession()
+    }
+
+    @objc private func handleStartDelayedCapture(_ sender: NSMenuItem) {
+        let seconds = sender.tag > 0 ? sender.tag : registry.delayedCaptureSeconds
+        coordinator.beginDelayedCaptureSession(delaySeconds: seconds)
+        refreshMenuLabels()
+    }
+
+    @objc private func handleCancelDelayedCapture() {
+        coordinator.cancelDelayedCapture()
+        refreshMenuLabels()
     }
 
     @objc private func handleAnnotateClipboardImage() {
@@ -354,10 +458,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     @objc private func handleUnlockPinClickThrough() {
         PinOverlayManager.shared.disableAllClickThrough()
+        LivePinManager.shared.disableAllClickThrough()
+        refreshMenuLabels()
     }
 
     @objc private func handleCloseAllPins() {
         PinOverlayManager.shared.closeAll()
+    }
+
+    @objc private func handleCloseAllLivePins() {
+        LivePinManager.shared.closeAll()
     }
 
     @objc private func handleTogglePauseHotkey() {

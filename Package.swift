@@ -50,6 +50,7 @@ let package = Package(
                 .linkedFramework("CoreImage"),
                 .linkedFramework("CoreText"),
                 .linkedFramework("ImageIO"),
+                .linkedFramework("PDFKit"),
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("SwiftUI"),

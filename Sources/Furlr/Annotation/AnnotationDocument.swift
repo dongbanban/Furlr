@@ -117,6 +117,30 @@ public final class AnnotationDocument {
         return true
     }
 
+    /// Updates presentation style (plain / pill / callout) on the currently selected text item, if any.
+    @discardableResult
+    public func restyleSelectedText(to style: TextAnnotationStyle, clampedTo bounds: CGRect? = nil) -> Bool {
+        guard let id = selectedItemID,
+              let index = items.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        let updated = items[index].withTextStyle(style, clampedTo: bounds)
+        guard updated != items[index] else { return false }
+        pushUndoSnapshot(items)
+        items[index] = updated
+        return true
+    }
+
+    /// Replaces the entire items array without pushing an annotation undo snapshot
+    /// and resets per-image annotation undo/redo stacks (used when syncing with fold-cut image snapshots).
+    public func replaceAllItemsWithoutUndo(_ newItems: [AnnotationItem]) {
+        items = newItems
+        undoStack.removeAll()
+        redoStack.removeAll()
+        pendingGestureBaseline = nil
+        reconcileSelection()
+    }
+
     /// Deletes the currently selected item (automatically renumbering remaining counter badges).
     @discardableResult
     public func deleteSelectedItem() -> Bool {

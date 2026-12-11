@@ -50,11 +50,15 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
 
     // Extended plugins (optional, off by default)
     case counter = "tool.counter"
+    case spotlight = "tool.spotlight"
+    case loupe = "tool.loupe"
     case ocr = "plugin.ocr"
     case pin = "plugin.pin"
+    case livePin = "plugin.livePin"
     case smartRedact = "plugin.smartRedact"
     case inspector = "plugin.inspector"
     case backdrop = "plugin.backdrop"
+    case watermark = "plugin.watermark"
     case workbench = "plugin.workbench"
 
     // High-order AI vision plugins (optional, off by default)
@@ -75,11 +79,15 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
         case .palette: return "调色板与线宽"
         case .scrollCapture: return "手动纵向长截屏"
         case .counter: return "递增步骤序号"
+        case .spotlight: return "聚光灯压暗"
+        case .loupe: return "局部放大镜"
         case .ocr: return "离线 OCR 与二维码"
         case .pin: return "屏幕悬浮贴图"
+        case .livePin: return "实时画面悬浮窗"
         case .smartRedact: return "敏感信息智能打码"
         case .inspector: return "像素放大镜与测距尺"
         case .backdrop: return "窗口磁吸与渐变衬底"
+        case .watermark: return "克制水印与时间戳"
         case .workbench: return "工作台"
         case .tableExtract: return "表格截图转 Excel / Markdown"
         case .subjectLift: return "一键主体免抠透明贴纸"
@@ -93,17 +101,21 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
         case .arrow: return "流线型楔形指向箭头，支持首尾控制点转向与整体平移"
         case .freehand: return "顺滑自由手绘标注笔触，支持二次平移与缩放改色"
         case .highlight: return "正片叠底荧光笔涂抹（按住 Shift 锁水平直线），文字锐利不发灰"
-        case .text: return "简洁白底内联文本框，支持多行中英混排、拖动定位与双击二次改字"
-        case .mosaic: return "惰性非破坏马赛克，仅首次使用时生成滤镜缓存，支持二次拖动"
+        case .text: return "简洁白底内联文本框，支持纯净/胶囊底衬/气泡标签与多行中英混排"
+        case .mosaic: return "惰性非破坏马赛克，支持拉框打码与单击文字行精准吸附打码"
         case .palette: return "在悬浮工具栏显示色块与粗细切换器；无着色标注时自动隐藏"
         case .scrollCapture: return "鼠标穿透原生滚动 + Vision 位移配准自动去顶底栏拼接长图"
         case .counter: return "单击依次放置 ①②③ 序号圆章，悬停可拖动或点击右上角关闭并自动重排"
+        case .spotlight: return "框选 1 个或多个高亮焦点区域，自动柔和压暗其余背景突出重点"
+        case .loupe: return "拖出 2× 局部放大镜，支持拖拽放大视口分离连线突出细节"
         case .ocr: return "本地 Vision 毫秒级提字或直读屏幕二维码并写入剪贴板"
         case .pin: return "将选区/标注结果置顶悬浮于桌面，支持滚轮调节透明度对比"
-        case .smartRedact: return "自动识别手机号、邮箱、IP 与密钥并生成可二次编辑的马赛克"
+        case .livePin: return "将屏幕局部区域以低功耗实时画面置顶悬浮（盯终端/进度/行情）"
+        case .smartRedact: return "自动识别手机号、邮箱、IP、密钥与人脸头像并生成可编辑马赛克"
         case .inspector: return "光标像素级放大镜 HEX 吸色与相邻边缘智能像素测距"
         case .backdrop: return "自动磁吸识别独立窗口（可选去阴影）并一键套用圆角阴影衬底"
-        case .workbench: return "独立窗口自动暂存截屏，支持放大标注、拖拽排序与 Combi Mode 宫格拼图"
+        case .watermark: return "输出时在边角或斜向平铺叠加克制半透明水印与时间戳标签"
+        case .workbench: return "独立窗口自动暂存截屏，支持放大标注、拼图与多图一键导出 PDF"
         case .tableExtract: return "利用 Vision 文档结构解析行列，同时输出 TSV 与 Markdown 表格"
         case .subjectLift: return "基于神经网络前景实例分割，一键输出透明背景 Alpha PNG"
         }
@@ -122,11 +134,15 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
         case .palette: return "paintpalette"
         case .scrollCapture: return "arrow.up.and.down.text.horizontal"
         case .counter: return "1.circle"
+        case .spotlight: return "flashlight.on.fill"
+        case .loupe: return "plus.magnifyingglass"
         case .ocr: return "text.viewfinder"
         case .pin: return "pin"
+        case .livePin: return "pip"
         case .smartRedact: return "eye.trianglebadge.exclamationmark"
         case .inspector: return "eyedropper.halffull"
         case .backdrop: return "macwindow"
+        case .watermark: return "seal"
         case .workbench: return "square.grid.2x2"
         case .tableExtract: return "tablecells"
         case .subjectLift: return "sparkles.rectangle.stack"
@@ -146,11 +162,15 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
         case .palette: return nil
         case .scrollCapture: return "s"
         case .counter: return "n"
+        case .spotlight: return "g"
+        case .loupe: return "u"
         case .ocr: return "o"
         case .pin: return "p"
+        case .livePin: return "k"
         case .smartRedact: return "d"
         case .inspector: return "i"
         case .backdrop: return "b"
+        case .watermark: return "w"
         case .workbench: return nil
         case .tableExtract: return "e"
         case .subjectLift: return "l"
@@ -165,7 +185,7 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
             return .style
         case .scrollCapture:
             return .capture
-        case .counter, .ocr, .pin, .smartRedact, .inspector, .backdrop, .workbench:
+        case .counter, .spotlight, .loupe, .ocr, .pin, .livePin, .smartRedact, .inspector, .backdrop, .watermark, .workbench:
             return .extended
         case .tableExtract, .subjectLift:
             return .aiExtended
@@ -177,8 +197,8 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
         switch self {
         case .rectangle, .arrow, .highlight, .text, .mosaic, .palette, .scrollCapture, .workbench:
             return true
-        case .ellipse, .freehand, .counter, .ocr, .pin, .smartRedact, .inspector, .backdrop,
-             .tableExtract, .subjectLift:
+        case .ellipse, .freehand, .counter, .spotlight, .loupe, .ocr, .pin, .livePin,
+             .smartRedact, .inspector, .backdrop, .watermark, .tableExtract, .subjectLift:
             return false
         }
     }
@@ -186,7 +206,7 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
     /// Whether this feature acts as an interactive canvas drawing/annotation tool.
     public var isAnnotationTool: Bool {
         switch self {
-        case .rectangle, .ellipse, .arrow, .freehand, .highlight, .text, .mosaic, .counter:
+        case .rectangle, .ellipse, .arrow, .freehand, .highlight, .text, .mosaic, .counter, .spotlight, .loupe:
             return true
         default:
             return false
@@ -196,7 +216,7 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
     /// Whether this feature uses the color/stroke palette.
     public var usesColorStyle: Bool {
         switch self {
-        case .rectangle, .ellipse, .arrow, .freehand, .highlight, .text, .counter:
+        case .rectangle, .ellipse, .arrow, .freehand, .highlight, .text, .counter, .loupe:
             return true
         default:
             return false
@@ -206,7 +226,7 @@ public enum PluggableFeature: String, CaseIterable, Codable, Identifiable, Hasha
     /// Whether this feature renders as an action/workflow plugin button in the floating toolbar.
     public var isToolbarActionPlugin: Bool {
         switch self {
-        case .ocr, .pin, .smartRedact, .inspector, .backdrop, .tableExtract, .subjectLift:
+        case .ocr, .pin, .livePin, .smartRedact, .inspector, .backdrop, .watermark, .tableExtract, .subjectLift:
             return true
         default:
             return false
@@ -270,6 +290,67 @@ public enum MosaicStyle: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .pixellate: return "像素马赛克"
         case .blur: return "高斯模糊"
+        }
+    }
+}
+
+/// Text annotation presentation style: clean plain glyphs, high-contrast rounded pill, or pointer callout bubble.
+public enum TextAnnotationStyle: String, CaseIterable, Codable, Identifiable, Sendable {
+    case plain
+    case pill
+    case callout
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .plain: return "纯净文字"
+        case .pill: return "胶囊底衬"
+        case .callout: return "气泡标签"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .plain: return "纯净"
+        case .pill: return "胶囊"
+        case .callout: return "气泡"
+        }
+    }
+}
+
+/// Placement mode for restrained watermark / timestamp output (`plugin.watermark`).
+public enum WatermarkPosition: String, CaseIterable, Codable, Identifiable, Sendable {
+    case bottomRight
+    case bottomLeft
+    case topRight
+    case topLeft
+    case tiledDiagonal
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .bottomRight: return "右下角"
+        case .bottomLeft: return "左下角"
+        case .topRight: return "右上角"
+        case .topLeft: return "左上角"
+        case .tiledDiagonal: return "斜向平铺"
+        }
+    }
+}
+
+/// Tear seam visual style for Long Image Fold/Tear-Out cuts.
+public enum TearEdgeStyle: String, CaseIterable, Codable, Identifiable, Sendable {
+    case zigzag
+    case wave
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .zigzag: return "锯齿撕裂线"
+        case .wave: return "波浪省略线"
         }
     }
 }

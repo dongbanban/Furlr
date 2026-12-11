@@ -9,6 +9,9 @@ public enum AnnotationHandle: Equatable, Hashable, Sendable {
     case arrowEnd
     case resize(SelectionHandle)
     case textScale
+    case calloutTail
+    case loupeSource
+    case loupeRadius
 }
 
 /// Immutable value model for all non-destructive vector & lazy-filter annotations.
@@ -24,14 +27,27 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
         case text(origin: CGPoint, text: String, fontSize: CGFloat, color: AnnotationColorPreset)
         case mosaic(rect: CGRect, pixelScale: CGFloat)
         case counter(center: CGPoint, number: Int, color: AnnotationColorPreset, radius: CGFloat)
+        case spotlight(rect: CGRect, dimOpacity: CGFloat)
+        case loupe(sourceCenter: CGPoint, loupeCenter: CGPoint, radius: CGFloat, magnification: CGFloat, color: AnnotationColorPreset)
     }
 
     public let id: UUID
     public var kind: Kind
+    /// Visual presentation style for `.text` annotations (`.plain`, `.pill`, or `.callout`).
+    public var textStyle: TextAnnotationStyle
+    /// Interactive callout pointer tip for `.text` items styled as `.callout` (canvas point space).
+    public var calloutTailPoint: CGPoint?
 
-    public init(id: UUID = UUID(), kind: Kind) {
+    public init(
+        id: UUID = UUID(),
+        kind: Kind,
+        textStyle: TextAnnotationStyle = .plain,
+        calloutTailPoint: CGPoint? = nil
+    ) {
         self.id = id
         self.kind = kind
+        self.textStyle = textStyle
+        self.calloutTailPoint = calloutTailPoint
     }
 
     public var isMosaic: Bool {
@@ -44,8 +60,27 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
         return false
     }
 
+    public var isSpotlight: Bool {
+        if case .spotlight = kind { return true }
+        return false
+    }
+
+    public var isLoupe: Bool {
+        if case .loupe = kind { return true }
+        return false
+    }
+
+    public var isText: Bool {
+        if case .text = kind { return true }
+        return false
+    }
+
     public static let defaultCounterRadius: CGFloat = 16.0
     public static let counterCloseButtonRadius: CGFloat = 7.0
+    public static let defaultSpotlightDimOpacity: CGFloat = 0.56
+    public static let defaultLoupeMagnification: CGFloat = 2.0
+    public static let minLoupeRadius: CGFloat = 24.0
+    public static let maxLoupeRadius: CGFloat = 160.0
 
     /// Center of the mini top-right delete button shown on hover/selection for counter badges (AppKit bottom-left coords).
     /// Positioned cleanly outside the upper-right rim (`1.02 * radius`) so it never overlaps the badge's drag core.
@@ -86,18 +121,56 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
              .highlightFreehand(_, let color, _),
              .highlightRect(_, let color),
              .text(_, _, _, let color),
-             .counter(_, _, let color, _):
+             .counter(_, _, let color, _),
+             .loupe(_, _, _, _, let color):
             return color
-        case .mosaic:
+        case .mosaic, .spotlight:
             return nil
         }
+    }
+
+    /// Computes pill/badge outer rect for styled text items (`.plain` returns tight text rect).
+    public static func textContainerRect(
+        text: String,
+        origin: CGPoint,
+        fontSize: CGFloat,
+        style: TextAnnotationStyle
+    ) -> CGRect {
+        let measured = measureText(text, fontSize: fontSize)
+        switch style {
+        case .plain:
+            return CGRect(origin: origin, size: measured)
+        case .pill, .callout:
+            let padX = max(8.0, fontSize * 0.55)
+            let padY = max(4.0, fontSize * 0.28)
+            return CGRect(
+                x: origin.x - padX,
+                y: origin.y - padY,
+                width: measured.width + padX * 2.0,
+                height: measured.height + padY * 2.0
+            )
+        }
+    }
+
+    /// Returns the active callout tail tip for `.callout` text annotations.
+    public func effectiveCalloutTailPoint() -> CGPoint? {
+        guard case .text(let origin, let text, let fontSize, _) = kind,
+              textStyle == .callout else {
+            return nil
+        }
+        if let calloutTailPoint {
+            return calloutTailPoint
+        }
+        let box = Self.textContainerRect(text: text, origin: origin, fontSize: fontSize, style: .callout)
+        return CGPoint(x: box.minX - 18.0, y: box.minY - 18.0)
     }
 
     /// Bounding rectangle in canvas point coordinates used for selection chrome, hit testing, and scaling.
     public var boundingRect: CGRect {
         switch kind {
         case .rectangle(let rect, _, _),
-             .ellipse(let rect, _, _):
+             .ellipse(let rect, _, _),
+             .spotlight(let rect, _):
             return rect.standardized
         case .arrow(let start, let end, _, _):
             let minX = min(start.x, end.x)
@@ -133,12 +206,13 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
         case .highlightRect(let rect, _):
             return rect.standardized
         case .text(let origin, let text, let fontSize, _):
-            let size = Self.measureText(text, fontSize: fontSize)
-            return CGRect(origin: origin, size: size)
+            return Self.textContainerRect(text: text, origin: origin, fontSize: fontSize, style: textStyle)
         case .mosaic(let rect, _):
             return rect.standardized
         case .counter(let center, _, _, let radius):
             return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        case .loupe(_, let loupeCenter, let radius, _, _):
+            return CGRect(x: loupeCenter.x - radius, y: loupeCenter.y - radius, width: radius * 2, height: radius * 2)
         }
     }
 
@@ -163,7 +237,8 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
         case .rectangle(let rect, _, _),
              .ellipse(let rect, _, _),
              .highlightRect(let rect, _),
-             .mosaic(let rect, _):
+             .mosaic(let rect, _),
+             .spotlight(let rect, _):
             let r = rect.standardized
             return SelectionHandle.resizeHandles.map { (.resize($0), SelectionGeometry.handleCenter(for: $0, in: r)) }
 
@@ -176,10 +251,23 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
 
         case .text:
             let r = boundingRect
-            return [(.textScale, CGPoint(x: r.maxX, y: r.minY))]
+            var handles: [(AnnotationHandle, CGPoint)] = [(.textScale, CGPoint(x: r.maxX, y: r.minY))]
+            if let tail = effectiveCalloutTailPoint() {
+                handles.append((.calloutTail, tail))
+            }
+            return handles
 
         case .counter:
             return []
+
+        case .loupe(let sourceCenter, let loupeCenter, let radius, _, _):
+            var handles: [(AnnotationHandle, CGPoint)] = [
+                (.loupeRadius, CGPoint(x: loupeCenter.x + radius, y: loupeCenter.y))
+            ]
+            if hypot(loupeCenter.x - sourceCenter.x, loupeCenter.y - sourceCenter.y) > 10.0 {
+                handles.insert((.loupeSource, sourceCenter), at: 0)
+            }
+            return handles
         }
     }
 
@@ -247,7 +335,8 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
             return false
 
         case .highlightRect(let rect, _),
-             .mosaic(let rect, _):
+             .mosaic(let rect, _),
+             .spotlight(let rect, _):
             return rect.standardized.insetBy(dx: -4, dy: -4).contains(point)
 
         case .text:
@@ -255,6 +344,13 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
 
         case .counter(let center, _, _, let radius):
             return hypot(point.x - center.x, point.y - center.y) <= (radius + 3.0)
+
+        case .loupe(let sourceCenter, let loupeCenter, let radius, let magnification, _):
+            if hypot(point.x - loupeCenter.x, point.y - loupeCenter.y) <= (radius + 4.0) {
+                return true
+            }
+            let srcRadius = max(10.0, radius / max(1.2, magnification))
+            return hypot(point.x - sourceCenter.x, point.y - sourceCenter.y) <= (srcRadius + 4.0)
         }
     }
 
@@ -295,6 +391,9 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
                 fontSize: fontSize,
                 color: color
             )
+            if let tail = copy.calloutTailPoint {
+                copy.calloutTailPoint = CGPoint(x: tail.x + delta.width, y: tail.y + delta.height)
+            }
         case .mosaic(let rect, let pixelScale):
             copy.kind = .mosaic(rect: rect.offsetBy(dx: delta.width, dy: delta.height), pixelScale: pixelScale)
         case .counter(let center, let number, let color, let radius):
@@ -303,6 +402,16 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
                 number: number,
                 color: color,
                 radius: radius
+            )
+        case .spotlight(let rect, let dimOpacity):
+            copy.kind = .spotlight(rect: rect.offsetBy(dx: delta.width, dy: delta.height), dimOpacity: dimOpacity)
+        case .loupe(let sourceCenter, let loupeCenter, let radius, let magnification, let color):
+            copy.kind = .loupe(
+                sourceCenter: CGPoint(x: sourceCenter.x + delta.width, y: sourceCenter.y + delta.height),
+                loupeCenter: CGPoint(x: loupeCenter.x + delta.width, y: loupeCenter.y + delta.height),
+                radius: radius,
+                magnification: magnification,
+                color: color
             )
         }
         return copy
@@ -313,6 +422,24 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
         delta: CGSize,
         clampedTo bounds: CGRect
     ) -> AnnotationItem {
+        // For Loupe, dragging the lens body detaches & repositions the magnified viewport
+        // while keeping the source sample reticle anchored on the inspected detail.
+        if handle == .body, case .loupe(let sourceCenter, let loupeCenter, let radius, let magnification, let color) = kind {
+            var copy = self
+            let nextCenter = CGPoint(
+                x: min(max(bounds.minX + 8, loupeCenter.x + delta.width), max(bounds.minX + 8, bounds.maxX - 8)),
+                y: min(max(bounds.minY + 8, loupeCenter.y + delta.height), max(bounds.minY + 8, bounds.maxY - 8))
+            )
+            copy.kind = .loupe(
+                sourceCenter: sourceCenter,
+                loupeCenter: nextCenter,
+                radius: radius,
+                magnification: magnification,
+                color: color
+            )
+            return copy
+        }
+
         if handle == .body {
             return translated(by: delta)
         }
@@ -349,6 +476,10 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
             let updated = SelectionGeometry.updatedRect(from: rect, dragging: selHandle, delta: delta, clampedTo: bounds)
             copy.kind = .mosaic(rect: updated, pixelScale: pixelScale)
 
+        case (.spotlight(let rect, let dimOpacity), .resize(let selHandle)):
+            let updated = SelectionGeometry.updatedRect(from: rect, dragging: selHandle, delta: delta, clampedTo: bounds)
+            copy.kind = .spotlight(rect: updated, dimOpacity: dimOpacity)
+
         case (.highlightFreehand(let points, let color, let lineWidth), .resize(let selHandle)):
             let oldBox = boundingRect
             let newBox = SelectionGeometry.updatedRect(from: oldBox, dragging: selHandle, delta: delta, clampedTo: bounds)
@@ -382,6 +513,36 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
             let nextSize = min(max(10, fontSize + scaleDelta), 72)
             copy.kind = .text(origin: origin, text: text, fontSize: nextSize.rounded(), color: color)
 
+        case (.text, .calloutTail):
+            let baseTail = effectiveCalloutTailPoint() ?? CGPoint(x: boundingRect.minX - 18, y: boundingRect.minY - 18)
+            copy.calloutTailPoint = CGPoint(
+                x: min(max(bounds.minX, baseTail.x + delta.width), bounds.maxX),
+                y: min(max(bounds.minY, baseTail.y + delta.height), bounds.maxY)
+            )
+
+        case (.loupe(let sourceCenter, let loupeCenter, let radius, let magnification, let color), .loupeSource):
+            let nextSource = CGPoint(
+                x: min(max(bounds.minX, sourceCenter.x + delta.width), bounds.maxX),
+                y: min(max(bounds.minY, sourceCenter.y + delta.height), bounds.maxY)
+            )
+            copy.kind = .loupe(
+                sourceCenter: nextSource,
+                loupeCenter: loupeCenter,
+                radius: radius,
+                magnification: magnification,
+                color: color
+            )
+
+        case (.loupe(let sourceCenter, let loupeCenter, let radius, let magnification, let color), .loupeRadius):
+            let nextRadius = min(max(Self.minLoupeRadius, radius + delta.width), Self.maxLoupeRadius)
+            copy.kind = .loupe(
+                sourceCenter: sourceCenter,
+                loupeCenter: loupeCenter,
+                radius: nextRadius.rounded(),
+                magnification: magnification,
+                color: color
+            )
+
         default:
             break
         }
@@ -407,7 +568,15 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
             copy.kind = .text(origin: origin, text: text, fontSize: fontSize, color: newColor)
         case .counter(let center, let number, _, let radius):
             copy.kind = .counter(center: center, number: number, color: newColor, radius: radius)
-        case .mosaic:
+        case .loupe(let sourceCenter, let loupeCenter, let radius, let magnification, _):
+            copy.kind = .loupe(
+                sourceCenter: sourceCenter,
+                loupeCenter: loupeCenter,
+                radius: radius,
+                magnification: magnification,
+                color: newColor
+            )
+        case .mosaic, .spotlight:
             break
         }
         return copy
@@ -426,6 +595,26 @@ public struct AnnotationItem: Identifiable, Equatable, Sendable {
         var copy = self
         if case .text(let origin, _, let fontSize, let color) = kind {
             copy.kind = .text(origin: origin, text: newText, fontSize: fontSize, color: color)
+        }
+        return copy
+    }
+
+    public func withTextStyle(_ newStyle: TextAnnotationStyle, clampedTo bounds: CGRect? = nil) -> AnnotationItem {
+        guard case .text = kind else { return self }
+        var copy = self
+        copy.textStyle = newStyle
+        if newStyle == .callout {
+            if copy.calloutTailPoint == nil {
+                let box = copy.boundingRect
+                var tip = CGPoint(x: box.minX - 18.0, y: box.minY - 18.0)
+                if let bounds {
+                    tip.x = min(max(bounds.minX + 4, tip.x), max(bounds.minX + 4, bounds.maxX - 4))
+                    tip.y = min(max(bounds.minY + 4, tip.y), max(bounds.minY + 4, bounds.maxY - 4))
+                }
+                copy.calloutTailPoint = tip
+            }
+        } else {
+            copy.calloutTailPoint = nil
         }
         return copy
     }

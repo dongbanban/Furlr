@@ -22,6 +22,7 @@ public final class HotkeyManager {
     public private(set) var currentSpec: HotkeySpec
     public private(set) var annotateClipboardSpec: HotkeySpec?
     public private(set) var pinClipboardSpec: HotkeySpec?
+    public private(set) var delayedCaptureSpec: HotkeySpec?
     public private(set) var suspendReasons: Set<SuspendReason> = []
     public private(set) var isRegistered: Bool = false
     public private(set) var lastRegistrationStatus: OSStatus = noErr
@@ -29,6 +30,8 @@ public final class HotkeyManager {
     public private(set) var lastAnnotateClipboardRegistrationStatus: OSStatus = noErr
     public private(set) var isPinClipboardRegistered: Bool = false
     public private(set) var lastPinClipboardRegistrationStatus: OSStatus = noErr
+    public private(set) var isDelayedCaptureRegistered: Bool = false
+    public private(set) var lastDelayedCaptureRegistrationStatus: OSStatus = noErr
 
     public var isUserPaused: Bool {
         suspendReasons.contains(.userPaused)
@@ -38,17 +41,20 @@ public final class HotkeyManager {
         currentSpec == .selectAllConflictSpec
             || annotateClipboardSpec == .selectAllConflictSpec
             || pinClipboardSpec == .selectAllConflictSpec
+            || delayedCaptureSpec == .selectAllConflictSpec
     }
 
     public var onTrigger: (() -> Void)?
     public var onTriggerAnnotateClipboard: (() -> Void)?
     public var onTriggerPinClipboard: (() -> Void)?
+    public var onTriggerDelayedCapture: (() -> Void)?
 
     private final class CarbonHandles: @unchecked Sendable {
         var eventHandlerRef: EventHandlerRef?
         var hotKeyRef: EventHotKeyRef?
         var annotateClipboardHotKeyRef: EventHotKeyRef?
         var pinClipboardHotKeyRef: EventHotKeyRef?
+        var delayedCaptureHotKeyRef: EventHotKeyRef?
 
         deinit {
             if let ref = hotKeyRef {
@@ -58,6 +64,9 @@ public final class HotkeyManager {
                 UnregisterEventHotKey(ref)
             }
             if let ref = pinClipboardHotKeyRef {
+                UnregisterEventHotKey(ref)
+            }
+            if let ref = delayedCaptureHotKeyRef {
                 UnregisterEventHotKey(ref)
             }
             if let handler = eventHandlerRef {
@@ -71,15 +80,18 @@ public final class HotkeyManager {
     private static let captureHotKeyID: UInt32 = 1
     private static let annotateClipboardHotKeyID: UInt32 = 2
     private static let pinClipboardHotKeyID: UInt32 = 3
+    private static let delayedCaptureHotKeyID: UInt32 = 4
 
     public init(
         spec: HotkeySpec = .defaultCapture,
         annotateClipboardSpec: HotkeySpec? = nil,
-        pinClipboardSpec: HotkeySpec? = nil
+        pinClipboardSpec: HotkeySpec? = nil,
+        delayedCaptureSpec: HotkeySpec? = nil
     ) {
         self.currentSpec = spec
         self.annotateClipboardSpec = annotateClipboardSpec
         self.pinClipboardSpec = pinClipboardSpec
+        self.delayedCaptureSpec = delayedCaptureSpec
     }
 
     public func start() {
@@ -110,6 +122,12 @@ public final class HotkeyManager {
     public func updatePinClipboardSpec(_ spec: HotkeySpec?) {
         if let spec, !spec.isValid { return }
         pinClipboardSpec = spec
+        reconcileRegistration()
+    }
+
+    public func updateDelayedCaptureSpec(_ spec: HotkeySpec?) {
+        if let spec, !spec.isValid { return }
+        delayedCaptureSpec = spec
         reconcileRegistration()
     }
 
@@ -153,16 +171,19 @@ public final class HotkeyManager {
             lastRegistrationStatus = noErr
             lastAnnotateClipboardRegistrationStatus = noErr
             lastPinClipboardRegistrationStatus = noErr
+            lastDelayedCaptureRegistrationStatus = noErr
             return
         }
 
         let needsHandler = currentSpec.isValid
             || (annotateClipboardSpec?.isValid == true)
             || (pinClipboardSpec?.isValid == true)
+            || (delayedCaptureSpec?.isValid == true)
         guard needsHandler else {
             lastRegistrationStatus = noErr
             lastAnnotateClipboardRegistrationStatus = noErr
             lastPinClipboardRegistrationStatus = noErr
+            lastDelayedCaptureRegistrationStatus = noErr
             return
         }
 
@@ -215,6 +236,26 @@ public final class HotkeyManager {
         } else {
             lastPinClipboardRegistrationStatus = noErr
         }
+
+        if let spec = delayedCaptureSpec,
+           spec.isValid,
+           spec != currentSpec,
+           spec != annotateClipboardSpec,
+           spec != pinClipboardSpec {
+            let hotKeyID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.delayedCaptureHotKeyID)
+            let status = RegisterEventHotKey(
+                spec.keyCode,
+                spec.carbonModifiers,
+                hotKeyID,
+                GetEventDispatcherTarget(),
+                0,
+                &handles.delayedCaptureHotKeyRef
+            )
+            lastDelayedCaptureRegistrationStatus = status
+            isDelayedCaptureRegistered = (status == noErr && handles.delayedCaptureHotKeyRef != nil)
+        } else {
+            lastDelayedCaptureRegistrationStatus = noErr
+        }
     }
 
     private func unregisterHotKey() {
@@ -230,9 +271,14 @@ public final class HotkeyManager {
             UnregisterEventHotKey(ref)
             handles.pinClipboardHotKeyRef = nil
         }
+        if let ref = handles.delayedCaptureHotKeyRef {
+            UnregisterEventHotKey(ref)
+            handles.delayedCaptureHotKeyRef = nil
+        }
         isRegistered = false
         isAnnotateClipboardRegistered = false
         isPinClipboardRegistered = false
+        isDelayedCaptureRegistered = false
     }
 
     private func installEventHandlerIfNeeded() {
@@ -258,7 +304,8 @@ public final class HotkeyManager {
                   pressedID.signature == HotkeyManager.hotKeySignature,
                   (pressedID.id == HotkeyManager.captureHotKeyID
                     || pressedID.id == HotkeyManager.annotateClipboardHotKeyID
-                    || pressedID.id == HotkeyManager.pinClipboardHotKeyID) else {
+                    || pressedID.id == HotkeyManager.pinClipboardHotKeyID
+                    || pressedID.id == HotkeyManager.delayedCaptureHotKeyID) else {
                 return OSStatus(eventNotHandledErr)
             }
             let manager = Unmanaged<HotkeyManager>.fromOpaque(userData).takeUnretainedValue()
@@ -288,6 +335,8 @@ public final class HotkeyManager {
             onTriggerAnnotateClipboard?()
         case Self.pinClipboardHotKeyID:
             onTriggerPinClipboard?()
+        case Self.delayedCaptureHotKeyID:
+            onTriggerDelayedCapture?()
         default:
             break
         }

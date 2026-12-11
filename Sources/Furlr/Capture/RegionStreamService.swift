@@ -27,7 +27,9 @@ public final class RegionStreamService: NSObject {
         display: CapturedDisplay,
         selectionRectInView: CGRect,
         targetPixelSize: CGSize? = nil,
-        excludingWindowNumbers: Set<CGWindowID>
+        excludingWindowNumbers: Set<CGWindowID>,
+        frameRate: Int = 30,
+        showsCursor: Bool = false
     ) async throws {
         await stop()
 
@@ -49,13 +51,14 @@ public final class RegionStreamService: NSObject {
         let topLeftY = max(0, display.screenFrame.height - sel.maxY)
         let sourceRect = CGRect(x: sel.minX, y: topLeftY, width: sel.width, height: sel.height)
 
+        let safeFPS = max(1, min(frameRate, 60))
         let config = SCStreamConfiguration()
         config.sourceRect = sourceRect
         config.width = max(1, Int((targetPixelSize?.width ?? (sel.width * display.scaleFactor)).rounded()))
         config.height = max(1, Int((targetPixelSize?.height ?? (sel.height * display.scaleFactor)).rounded()))
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(safeFPS))
         config.queueDepth = 3
-        config.showsCursor = false
+        config.showsCursor = showsCursor
         config.scalesToFit = false
         config.captureResolution = .best
         config.pixelFormat = kCVPixelFormatType_32BGRA

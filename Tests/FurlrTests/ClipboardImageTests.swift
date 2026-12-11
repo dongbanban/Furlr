@@ -260,9 +260,9 @@ struct ClipboardImageTests {
         #expect(coordinator.openClipboardImageForAnnotation(from: pasteboard))
         let editor = try #require(coordinator.activeImageEditorWindow)
         #expect(editor.sourceKind == .clipboardImage(filename: nil))
-        #expect(LongImageEditorWindow.disabledActionPlugins(for: .clipboardImage(filename: nil)).isEmpty)
-        #expect(LongImageEditorWindow.disabledActionPlugins(for: .pinnedImage).isEmpty)
-        #expect(LongImageEditorWindow.disabledActionPlugins(for: .longScreenshot) == [.pin, .backdrop])
+        #expect(LongImageEditorWindow.disabledActionPlugins(for: .clipboardImage(filename: nil)) == [.livePin])
+        #expect(LongImageEditorWindow.disabledActionPlugins(for: .pinnedImage) == [.livePin])
+        #expect(LongImageEditorWindow.disabledActionPlugins(for: .longScreenshot) == [.pin, .backdrop, .livePin])
 
         editor.closeAndRelease()
         #expect(coordinator.activeImageEditorWindow == nil)

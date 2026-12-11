@@ -51,8 +51,10 @@ public final class CaptureSessionCoordinator {
     public var activeColor: AnnotationColorPreset
     public var activeStrokeWidth: StrokeWidthPreset
     public var activeFontSize: CGFloat
+    public var activeTextStyle: TextAnnotationStyle
     public private(set) var activePluginFeatures: Set<PluggableFeature> = []
     public private(set) var lastErrorMessage: String?
+    public private(set) var pendingDelayedCaptureSecondsRemaining: Int?
 
     /// Invoked right before screen freeze starts (e.g. to temporarily hide the Workbench window).
     public var onBeforeCaptureSession: (() -> Void)?
@@ -79,6 +81,7 @@ public final class CaptureSessionCoordinator {
     /// Monotonically incremented on every session start/cancel to discard stale async task results.
     private var sessionGeneration: UInt64 = 0
     private var activeSessionTasks: [Task<Void, Never>] = []
+    private var delayedCaptureTask: Task<Void, Never>?
 
     // Lazily allocated ONLY when `capture.scroll` module is enabled and triggered
     private var scrollStitcher: ScrollStitcher?
@@ -94,13 +97,75 @@ public final class CaptureSessionCoordinator {
         self.activeColor = registry.defaultColor
         self.activeStrokeWidth = registry.defaultStrokeWidth
         self.activeFontSize = registry.defaultFontSize
+        self.activeTextStyle = registry.defaultTextStyle
 
         self.registry.onFeaturesChanged = { [weak self] in
             self?.handleFeaturesChanged()
         }
     }
 
+    /// Starts a self-timer countdown (defaulting to `registry.delayedCaptureSeconds`) and freezes
+    /// the screen right after dismissing the countdown HUD with zero fade animation.
+    public func beginDelayedCaptureSession(delaySeconds: Int? = nil) {
+        if delaySeconds == nil, delayedCaptureTask != nil {
+            cancelDelayedCapture()
+            return
+        }
+        cancelDelayedCapture()
+        if state != .idle {
+            cancelSession(restorePreviousApp: false)
+        }
+
+        let totalSeconds = min(max(delaySeconds ?? registry.delayedCaptureSeconds, 1), 15)
+        let screenFrame = activeMouseScreenVisibleFrame()
+        pendingDelayedCaptureSecondsRemaining = totalSeconds
+        DelayedCaptureCountdownHUD.shared.show(
+            secondsRemaining: totalSeconds,
+            onScreen: screenFrame
+        ) { [weak self] in
+            self?.cancelDelayedCapture()
+        }
+
+        delayedCaptureTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var remaining = totalSeconds
+            while remaining > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                remaining -= 1
+                if remaining > 0 {
+                    self.pendingDelayedCaptureSecondsRemaining = remaining
+                    DelayedCaptureCountdownHUD.shared.show(
+                        secondsRemaining: remaining,
+                        onScreen: screenFrame
+                    ) { [weak self] in
+                        self?.cancelDelayedCapture()
+                    }
+                }
+            }
+
+            self.pendingDelayedCaptureSecondsRemaining = nil
+            self.delayedCaptureTask = nil
+            DelayedCaptureCountdownHUD.shared.dismissImmediately()
+            // Wait ~45ms so WindowServer completely flushes the dismissed HUD before freezing displays
+            try? await Task.sleep(nanoseconds: 45_000_000)
+            guard !Task.isCancelled else { return }
+            self.beginCaptureSession()
+        }
+    }
+
+    /// Cancels any active self-timer countdown immediately without triggering a capture.
+    public func cancelDelayedCapture() {
+        delayedCaptureTask?.cancel()
+        delayedCaptureTask = nil
+        pendingDelayedCaptureSecondsRemaining = nil
+        DelayedCaptureCountdownHUD.shared.dismissImmediately()
+    }
+
     public func beginCaptureSession() {
+        if delayedCaptureTask != nil {
+            cancelDelayedCapture()
+        }
         guard state == .idle else {
             cancelSession()
             return
@@ -127,9 +192,13 @@ public final class CaptureSessionCoordinator {
         if let id = FeedbackToastHUD.shared.activeWindowID {
             excludedWindowIDs.insert(id)
         }
+        if let id = DelayedCaptureCountdownHUD.shared.activeWindowID {
+            excludedWindowIDs.insert(id)
+        }
         FloatingHoverTooltipManager.shared.hide()
         HoverSaveFormatMenuManager.shared.dismissImmediately()
         FeedbackToastHUD.shared.dismissImmediately()
+        DelayedCaptureCountdownHUD.shared.dismissImmediately()
 
         onBeforeCaptureSession?()
         if let extraExcluded = onCollectExcludedWindowIDs?() {
@@ -142,6 +211,7 @@ public final class CaptureSessionCoordinator {
         activeColor = registry.defaultColor
         activeStrokeWidth = registry.defaultStrokeWidth
         activeFontSize = registry.defaultFontSize
+        activeTextStyle = registry.defaultTextStyle
         activePluginFeatures = []
         hotkeyManager.setSuspended(true, reason: .captureSessionActive)
 
@@ -173,6 +243,7 @@ public final class CaptureSessionCoordinator {
     }
 
     public func cancelSession(restorePreviousApp: Bool = true) {
+        cancelDelayedCapture()
         sessionGeneration &+= 1
         cancelActiveTasks()
         FloatingHoverTooltipManager.shared.hide()
@@ -314,6 +385,8 @@ public final class CaptureSessionCoordinator {
         let screenFrame = window.display.screenFrame
         let applyBackdrop = registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop)
         let backdropPreset = registry.backdropPreset
+        let applyWatermark = registry.isEnabled(.watermark) && activePluginFeatures.contains(.watermark)
+        let watermarkConfig = registry.watermarkConfig
 
         // Shadowless single-window capture path (`plugin.backdrop` + magnetically snapped window)
         if registry.isEnabled(.backdrop), let snappedID = window.selectionView.snappedWindowID {
@@ -357,6 +430,14 @@ public final class CaptureSessionCoordinator {
                         self.cancelSession()
                     }
                     return
+                }
+
+                if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
+                    to: output,
+                    scaleFactor: scaleFactor,
+                    config: watermarkConfig
+                ) {
+                    output = stamped
                 }
 
                 var pointSize = CGSize(
@@ -405,6 +486,14 @@ public final class CaptureSessionCoordinator {
             return
         }
 
+        if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
+            to: rendered,
+            scaleFactor: scaleFactor,
+            config: watermarkConfig
+        ) {
+            rendered = stamped
+        }
+
         var outputPointSize = rect.size
         if applyBackdrop {
             let padding: CGFloat = 28
@@ -435,7 +524,7 @@ public final class CaptureSessionCoordinator {
         }
     }
 
-    /// Explicitly exports the current selection (with annotations & backdrop) to PNG / JPG / JPEG via NSSavePanel.
+    /// Explicitly exports the current selection (with annotations, watermark & backdrop) to PNG / JPG / JPEG via NSSavePanel.
     public func saveSelectionToFile(format: ImageExportFormat = .png) {
         guard let window = activeOverlayWindow,
               let rect = window.selectionView.selectionRect,
@@ -450,6 +539,8 @@ public final class CaptureSessionCoordinator {
         let screenFrame = window.display.screenFrame
         let applyBackdrop = registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop)
         let backdropPreset = registry.backdropPreset
+        let applyWatermark = registry.isEnabled(.watermark) && activePluginFeatures.contains(.watermark)
+        let watermarkConfig = registry.watermarkConfig
 
         guard var rendered = CompositeRenderer.renderCropped(
             source: window.display.image,
@@ -460,6 +551,14 @@ public final class CaptureSessionCoordinator {
             mosaicStyle: registry.mosaicStyle
         ) else {
             return
+        }
+
+        if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
+            to: rendered,
+            scaleFactor: scaleFactor,
+            config: watermarkConfig
+        ) {
+            rendered = stamped
         }
 
         var outputPointSize = rect.size
@@ -541,12 +640,16 @@ public final class CaptureSessionCoordinator {
             runOCRPlugin(on: window)
         case .pin:
             runPinPlugin(on: window)
+        case .livePin:
+            runLivePinPlugin(on: window)
         case .smartRedact:
             runSmartRedactPlugin(on: window)
         case .inspector:
             toggleInspectorPlugin(on: window)
         case .backdrop:
             toggleBackdropPlugin(on: window)
+        case .watermark:
+            toggleWatermarkPlugin(on: window)
         case .tableExtract:
             runTableExtractPlugin(on: window)
         case .subjectLift:
@@ -738,6 +841,8 @@ public final class CaptureSessionCoordinator {
         let scaleFactor = window.display.scaleFactor
         let applyBackdrop = registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop)
         let backdropPreset = registry.backdropPreset
+        let applyWatermark = registry.isEnabled(.watermark) && activePluginFeatures.contains(.watermark)
+        let watermarkConfig = registry.watermarkConfig
         let targetVisibleFrame = visibleFrame(for: window.display)
 
         // Support shadowless snapped window pin when `plugin.backdrop` snapped a window
@@ -778,6 +883,13 @@ public final class CaptureSessionCoordinator {
                 }
 
                 guard !Task.isCancelled, self.sessionGeneration == generation, var rendered = baseImage else { return }
+                if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
+                    to: rendered,
+                    scaleFactor: scaleFactor,
+                    config: watermarkConfig
+                ) {
+                    rendered = stamped
+                }
                 var logicalSize = CGSize(
                     width: CGFloat(rendered.width) / max(1.0, scaleFactor),
                     height: CGFloat(rendered.height) / max(1.0, scaleFactor)
@@ -817,6 +929,14 @@ public final class CaptureSessionCoordinator {
             return
         }
 
+        if applyWatermark, let stamped = WatermarkPlugin.applyWatermark(
+            to: rendered,
+            scaleFactor: scaleFactor,
+            config: watermarkConfig
+        ) {
+            rendered = stamped
+        }
+
         var pinLogicalSize = rect.size
         if applyBackdrop {
             let padding: CGFloat = 28
@@ -836,6 +956,29 @@ public final class CaptureSessionCoordinator {
         PinOverlayManager.shared.pin(
             image: rendered,
             logicalImageSize: pinLogicalSize,
+            withinScreenVisibleFrame: targetVisibleFrame
+        )
+    }
+
+    private func runLivePinPlugin(on window: SelectionOverlayWindow) {
+        guard let rect = window.selectionView.selectionRect,
+              rect.width >= 24,
+              rect.height >= 24,
+              let initialCrop = ClipboardWriter.cropImage(
+                window.display.image,
+                selectionRectInView: rect,
+                viewSize: window.selectionView.bounds.size
+              ) else {
+            return
+        }
+
+        let display = window.display
+        let targetVisibleFrame = visibleFrame(for: display)
+        cancelSession(restorePreviousApp: false)
+        LivePinManager.shared.pinLive(
+            initialImage: initialCrop,
+            display: display,
+            selectionRectInView: rect,
             withinScreenVisibleFrame: targetVisibleFrame
         )
     }
@@ -877,8 +1020,9 @@ public final class CaptureSessionCoordinator {
         let screenFrame = window.display.screenFrame
         let anchor = selectionGlobalFrame(for: window, rect: rect)
         let pixelScale = registry.mosaicPixelScale
+        let includeFaces = registry.smartRedactIncludeFaces
         FeedbackToastHUD.shared.show(
-            message: "正在扫描选区内的敏感信息…",
+            message: includeFaces ? "正在扫描敏感信息与人脸头像…" : "正在扫描选区内的敏感信息…",
             symbol: PluggableFeature.smartRedact.symbolName,
             onScreen: screenFrame,
             anchorRect: anchor,
@@ -887,16 +1031,18 @@ public final class CaptureSessionCoordinator {
 
         let task = Task { [weak self, weak window] in
             do {
-                let mosaicItems = try await SmartRedactPlugin.generateMosaicItems(
+                let result = try await SmartRedactPlugin.generateRedactionResult(
                     in: cropped,
                     selectionRectInView: rect,
-                    pixelScale: pixelScale
+                    pixelScale: pixelScale,
+                    includeFaces: includeFaces
                 )
                 guard let self, let window, !Task.isCancelled, self.sessionGeneration == generation else { return }
                 let liveAnchor = self.selectionGlobalFrame(for: window, rect: window.selectionView.selectionRect ?? rect)
+                let mosaicItems = result.allItems
                 if mosaicItems.isEmpty {
                     FeedbackToastHUD.shared.show(
-                        message: "未在选区内识别到敏感信息",
+                        message: includeFaces ? "未在选区内识别到敏感信息或人脸头像" : "未在选区内识别到敏感信息",
                         symbol: "info.circle.fill",
                         onScreen: screenFrame,
                         anchorRect: liveAnchor,
@@ -909,7 +1055,7 @@ public final class CaptureSessionCoordinator {
                     window.selectionView.needsDisplay = true
                     self.refreshActiveToolbar()
                     FeedbackToastHUD.shared.show(
-                        message: "已智能打码 \(mosaicItems.count) 处敏感信息（可拖动调整或 ⌘Z 撤销）",
+                        message: result.toastSummary,
                         symbol: PluggableFeature.smartRedact.symbolName,
                         onScreen: screenFrame,
                         anchorRect: liveAnchor,
@@ -962,6 +1108,30 @@ public final class CaptureSessionCoordinator {
                 symbol: PluggableFeature.backdrop.symbolName,
                 onScreen: window.display.screenFrame,
                 anchorRect: selectionGlobalFrame(for: window)
+            )
+        }
+        refreshActiveToolbar()
+    }
+
+    private func toggleWatermarkPlugin(on window: SelectionOverlayWindow) {
+        if activePluginFeatures.contains(.watermark) {
+            activePluginFeatures.remove(.watermark)
+            FeedbackToastHUD.shared.show(
+                message: "已关闭本次输出水印",
+                symbol: PluggableFeature.watermark.symbolName,
+                onScreen: window.display.screenFrame,
+                anchorRect: selectionGlobalFrame(for: window),
+                duration: 1.4
+            )
+        } else {
+            activePluginFeatures.insert(.watermark)
+            let positionTitle = registry.watermarkPosition.title
+            FeedbackToastHUD.shared.show(
+                message: "已开启「\(positionTitle)」水印，输出时自动叠加",
+                symbol: PluggableFeature.watermark.symbolName,
+                onScreen: window.display.screenFrame,
+                anchorRect: selectionGlobalFrame(for: window),
+                duration: 1.6
             )
         }
         refreshActiveToolbar()
@@ -1237,9 +1407,23 @@ public final class CaptureSessionCoordinator {
         refreshActiveToolbar()
     }
 
+    public func selectTextStyle(_ style: TextAnnotationStyle) {
+        activeTextStyle = style
+        if let canvas = activeOverlayWindow?.annotationCanvas {
+            canvas.updateActiveTextStyle(style)
+            let clampBounds = canvas.clipRect ?? canvas.bounds
+            if canvas.document.restyleSelectedText(to: style, clampedTo: clampBounds) {
+                canvas.needsDisplay = true
+            }
+        }
+        syncStyleToOverlays()
+        refreshActiveToolbar()
+    }
+
     private func syncStyleToOverlays() {
         let effectiveColor = registry.isPaletteVisible ? activeColor : registry.defaultColor
         let effectiveStroke = registry.isPaletteVisible ? activeStrokeWidth : registry.defaultStrokeWidth
+        let effectiveTextStyle = registry.isPaletteVisible ? activeTextStyle : registry.defaultTextStyle
         let effectiveBackdropTitle = (registry.isEnabled(.backdrop) && activePluginFeatures.contains(.backdrop))
             ? registry.backdropPreset.title
             : nil
@@ -1250,6 +1434,7 @@ public final class CaptureSessionCoordinator {
             window.annotationCanvas.activeColor = effectiveColor
             window.annotationCanvas.activeStrokeWidth = effectiveStroke
             window.annotationCanvas.defaultFontSize = activeFontSize
+            window.annotationCanvas.activeTextStyle = effectiveTextStyle
             window.annotationCanvas.highlightMode = registry.highlightMode
             window.annotationCanvas.mosaicPixelScale = registry.mosaicPixelScale
             window.annotationCanvas.mosaicStyle = registry.mosaicStyle
@@ -1306,6 +1491,7 @@ public final class CaptureSessionCoordinator {
         canvas.activeColor = registry.isPaletteVisible ? activeColor : registry.defaultColor
         canvas.activeStrokeWidth = registry.isPaletteVisible ? activeStrokeWidth : registry.defaultStrokeWidth
         canvas.defaultFontSize = activeFontSize
+        canvas.activeTextStyle = registry.isPaletteVisible ? activeTextStyle : registry.defaultTextStyle
         canvas.highlightMode = registry.highlightMode
         canvas.mosaicPixelScale = registry.mosaicPixelScale
         canvas.mosaicStyle = registry.mosaicStyle
@@ -1422,6 +1608,9 @@ public final class CaptureSessionCoordinator {
             onSelectFontSize: { [weak self] size in
                 self?.selectFontSize(size)
             },
+            onSelectTextStyle: { [weak self] style in
+                self?.selectTextStyle(style)
+            },
             onSelectBackdropPreset: { [weak self] preset in
                 self?.selectBackdropPreset(preset)
             },
@@ -1464,6 +1653,7 @@ public final class CaptureSessionCoordinator {
             activeColor: activeColor,
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
+            activeTextStyle: activeTextStyle,
             activeBackdropPreset: registry.backdropPreset,
             canUndo: doc.canUndo,
             canRedo: doc.canRedo,

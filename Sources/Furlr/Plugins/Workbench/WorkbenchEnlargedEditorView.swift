@@ -114,11 +114,13 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
     private var activeColor: AnnotationColorPreset
     private var activeStrokeWidth: StrokeWidthPreset
     private var activeFontSize: CGFloat
+    private var activeTextStyle: TextAnnotationStyle
     private var isInspectorActive: Bool = false
+    private var isWatermarkActive: Bool = false
     private var activeTasks: [Task<Void, Never>] = []
     private var hasPerformedInitialFit: Bool = false
 
-    private static let disabledPlugins: Set<PluggableFeature> = [.pin, .backdrop]
+    private static let disabledPlugins: Set<PluggableFeature> = [.pin, .backdrop, .livePin]
 
     public init(
         item: WorkbenchItem,
@@ -138,6 +140,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
         self.activeColor = registry.defaultColor
         self.activeStrokeWidth = registry.defaultStrokeWidth
         self.activeFontSize = registry.defaultFontSize
+        self.activeTextStyle = registry.defaultTextStyle
 
         let docBounds = CGRect(origin: .zero, size: item.logicalSize)
         let canvas = AnnotationCanvasView(frame: docBounds)
@@ -147,6 +150,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
         canvas.activeColor = registry.defaultColor
         canvas.activeStrokeWidth = registry.defaultStrokeWidth
         canvas.defaultFontSize = registry.defaultFontSize
+        canvas.activeTextStyle = registry.defaultTextStyle
         canvas.highlightMode = registry.highlightMode
         canvas.mosaicPixelScale = registry.mosaicPixelScale
         canvas.mosaicStyle = registry.mosaicStyle
@@ -175,6 +179,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
         cancelActiveTasks()
         annotationCanvas.teardown()
         isInspectorActive = false
+        isWatermarkActive = false
         documentView.inspectorEngine = nil
         documentView.inspectorSnapshot = nil
 
@@ -292,11 +297,15 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
             documentView.inspectorEngine = nil
             documentView.inspectorSnapshot = nil
         }
+        if !registry.isEnabled(.watermark) && isWatermarkActive {
+            isWatermarkActive = false
+        }
         annotationCanvas.activeTool = activeTool
         documentView.activeTool = activeTool
         annotationCanvas.activeColor = registry.isPaletteVisible ? activeColor : registry.defaultColor
         annotationCanvas.activeStrokeWidth = registry.isPaletteVisible ? activeStrokeWidth : registry.defaultStrokeWidth
         annotationCanvas.defaultFontSize = activeFontSize
+        annotationCanvas.activeTextStyle = registry.isPaletteVisible ? activeTextStyle : registry.defaultTextStyle
         annotationCanvas.highlightMode = registry.highlightMode
         annotationCanvas.mosaicPixelScale = registry.mosaicPixelScale
         annotationCanvas.mosaicStyle = registry.mosaicStyle
@@ -376,6 +385,16 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
             runSmartRedactPlugin()
         case .inspector:
             toggleInspectorPlugin()
+        case .watermark:
+            isWatermarkActive.toggle()
+            FeedbackToastHUD.shared.show(
+                message: isWatermarkActive ? "已开启「\(registry.watermarkPosition.title)」水印，保存/导出时自动叠加" : "已关闭本次输出水印",
+                symbol: PluggableFeature.watermark.symbolName,
+                onScreen: window?.screen?.visibleFrame,
+                anchorRect: window?.frame,
+                duration: 1.5
+            )
+            refreshToolbar()
         case .tableExtract:
             runTableExtractPlugin()
         case .subjectLift:
@@ -395,6 +414,20 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
             mosaicCache: annotationCanvas.mosaicCache,
             mosaicStyle: registry.mosaicStyle
         ) ?? sourceImage
+    }
+
+    private func currentRenderedOutputImage() -> CGImage? {
+        guard var output = currentRenderedImageForVision() else { return nil }
+        if isWatermarkActive,
+           registry.isEnabled(.watermark),
+           let stamped = WatermarkPlugin.applyWatermark(
+            to: output,
+            scaleFactor: scaleFactor,
+            config: registry.watermarkConfig
+           ) {
+            output = stamped
+        }
+        return output
     }
 
     private func runOCRPlugin() {
@@ -448,10 +481,11 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
         guard let sourceImage else { return }
         let docBounds = CGRect(origin: .zero, size: logicalSize)
         let pixelScale = registry.mosaicPixelScale
+        let includeFaces = registry.smartRedactIncludeFaces
         let screenFrame = window?.screen?.visibleFrame
         let anchor = window?.frame
         FeedbackToastHUD.shared.show(
-            message: "正在扫描图片内的敏感信息…",
+            message: includeFaces ? "正在扫描图片内的敏感信息与人脸头像…" : "正在扫描图片内的敏感信息…",
             symbol: PluggableFeature.smartRedact.symbolName,
             onScreen: screenFrame,
             anchorRect: anchor,
@@ -460,15 +494,17 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
 
         let task = Task { @MainActor [weak self] in
             do {
-                let mosaicItems = try await SmartRedactPlugin.generateMosaicItems(
+                let result = try await SmartRedactPlugin.generateRedactionResult(
                     in: sourceImage,
                     selectionRectInView: docBounds,
-                    pixelScale: pixelScale
+                    pixelScale: pixelScale,
+                    includeFaces: includeFaces
                 )
                 guard let self, !Task.isCancelled else { return }
+                let mosaicItems = result.allItems
                 if mosaicItems.isEmpty {
                     FeedbackToastHUD.shared.show(
-                        message: "未在图片内识别到敏感信息",
+                        message: includeFaces ? "未在图片内识别到敏感信息或人脸头像" : "未在图片内识别到敏感信息",
                         symbol: "info.circle.fill",
                         onScreen: screenFrame,
                         anchorRect: anchor,
@@ -480,7 +516,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
                     self.annotationCanvas.needsDisplay = true
                     self.refreshToolbar()
                     FeedbackToastHUD.shared.show(
-                        message: "已智能打码 \(mosaicItems.count) 处敏感信息（支持 ⌘Z 撤销）",
+                        message: result.toastSummary,
                         symbol: PluggableFeature.smartRedact.symbolName,
                         onScreen: screenFrame,
                         anchorRect: anchor,
@@ -616,6 +652,9 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
         if isInspectorActive {
             activePlugins.insert(.inspector)
         }
+        if isWatermarkActive {
+            activePlugins.insert(.watermark)
+        }
 
         let actions = FloatingToolbarActions(
             onSelectTool: { [weak self] tool in
@@ -638,6 +677,12 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
                 guard let self else { return }
                 self.activeFontSize = size
                 self.annotationCanvas.updateActiveTextFontSize(size)
+                self.refreshToolbar()
+            },
+            onSelectTextStyle: { [weak self] style in
+                guard let self else { return }
+                self.activeTextStyle = style
+                self.annotationCanvas.updateActiveTextStyle(style)
                 self.refreshToolbar()
             },
             onTriggerScrollCapture: {},
@@ -678,6 +723,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
             activeColor: activeColor,
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
+            activeTextStyle: activeTextStyle,
             canUndo: doc.canUndo,
             canRedo: doc.canRedo,
             activePluginFeatures: activePlugins,
@@ -752,20 +798,11 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
     }
 
     public func confirmAndSave() {
-        annotationCanvas.commitActiveTextEditorIfNeeded()
         let screenFrame = window?.screen?.visibleFrame
-        guard let sourceImage else {
+        guard let composited = currentRenderedOutputImage() else {
             onCancel()
             return
         }
-
-        let composited = CompositeRenderer.renderFullImage(
-            source: sourceImage,
-            logicalSize: logicalSize,
-            items: annotationCanvas.document.items,
-            mosaicCache: annotationCanvas.mosaicCache,
-            mosaicStyle: registry.mosaicStyle
-        ) ?? sourceImage
 
         let copied = ClipboardWriter.writeImage(composited, pointSize: logicalSize)
         onSaveEditedImage(composited, logicalSize, scaleFactor)
@@ -777,7 +814,7 @@ public final class WorkbenchEnlargedEditorContainerView: NSView {
     }
 
     public func saveImageToFile(format: ImageExportFormat = .png) {
-        guard let composited = currentRenderedImageForVision() else { return }
+        guard let composited = currentRenderedOutputImage() else { return }
         if ClipboardWriter.saveImageWithPanel(composited, pointSize: logicalSize, format: format) {
             FeedbackToastHUD.shared.show(message: "已保存 \(format.displayTitle) 文件", onScreen: window?.screen?.visibleFrame)
         }

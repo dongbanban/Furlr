@@ -16,13 +16,22 @@ public final class FeatureRegistry {
         static let hotkeySpec = "furlr.hotkeySpec.v1"
         static let annotateClipboardHotkeySpec = "furlr.annotateClipboardHotkeySpec.v1"
         static let pinClipboardHotkeySpec = "furlr.pinClipboardHotkeySpec.v1"
+        static let delayedCaptureHotkeySpec = "furlr.delayedCaptureHotkeySpec.v1"
+        static let delayedCaptureSeconds = "furlr.delayedCaptureSeconds.v1"
         static let defaultColor = "furlr.defaultColor.v1"
         static let defaultStrokeWidth = "furlr.defaultStrokeWidth.v1"
         static let defaultFontSize = "furlr.defaultFontSize.v1"
+        static let defaultTextStyle = "furlr.defaultTextStyle.v1"
         static let highlightMode = "furlr.highlightMode.v1"
         static let mosaicPixelScale = "furlr.mosaicPixelScale.v1"
         static let mosaicStyle = "furlr.mosaicStyle.v1"
         static let backdropPreset = "furlr.backdropPreset.v1"
+        static let smartRedactIncludeFaces = "furlr.smartRedactIncludeFaces.v1"
+        static let watermarkText = "furlr.watermarkText.v1"
+        static let watermarkIncludeTimestamp = "furlr.watermarkIncludeTimestamp.v1"
+        static let watermarkPosition = "furlr.watermarkPosition.v1"
+        static let watermarkOpacity = "furlr.watermarkOpacity.v1"
+        static let foldTearEdgeStyle = "furlr.foldTearEdgeStyle.v1"
         static let autoHideWorkbenchOnCapture = "furlr.autoHideWorkbenchOnCapture.v1"
         static let themePalette = "furlr.themePalette.v1"
         static let appearanceMode = "furlr.appearanceMode.v1"
@@ -43,6 +52,9 @@ public final class FeatureRegistry {
 
     /// Invoked whenever optional clipboard pin hotkey changes.
     public var onPinClipboardHotkeyChanged: ((HotkeySpec?) -> Void)?
+
+    /// Invoked whenever optional delayed capture hotkey changes.
+    public var onDelayedCaptureHotkeyChanged: ((HotkeySpec?) -> Void)?
 
     public var enabledFeatures: Set<PluggableFeature> {
         didSet {
@@ -76,6 +88,26 @@ public final class FeatureRegistry {
         }
     }
 
+    public var delayedCaptureHotkeySpec: HotkeySpec? {
+        didSet {
+            guard delayedCaptureHotkeySpec != oldValue else { return }
+            persistOptionalCodable(delayedCaptureHotkeySpec, forKey: StorageKey.delayedCaptureHotkeySpec)
+            onDelayedCaptureHotkeyChanged?(delayedCaptureHotkeySpec)
+        }
+    }
+
+    public var delayedCaptureSeconds: Int {
+        didSet {
+            let clamped = min(max(delayedCaptureSeconds, 1), 15)
+            if clamped != delayedCaptureSeconds {
+                delayedCaptureSeconds = clamped
+                return
+            }
+            defaults.set(delayedCaptureSeconds, forKey: StorageKey.delayedCaptureSeconds)
+            notifyFeaturesChanged()
+        }
+    }
+
     public var defaultColor: AnnotationColorPreset {
         didSet {
             guard defaultColor != oldValue else { return }
@@ -100,6 +132,14 @@ public final class FeatureRegistry {
                 return
             }
             defaults.set(Double(defaultFontSize), forKey: StorageKey.defaultFontSize)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var defaultTextStyle: TextAnnotationStyle {
+        didSet {
+            guard defaultTextStyle != oldValue else { return }
+            defaults.set(defaultTextStyle.rawValue, forKey: StorageKey.defaultTextStyle)
             notifyFeaturesChanged()
         }
     }
@@ -136,6 +176,58 @@ public final class FeatureRegistry {
         didSet {
             guard backdropPreset != oldValue else { return }
             defaults.set(backdropPreset.rawValue, forKey: StorageKey.backdropPreset)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var smartRedactIncludeFaces: Bool {
+        didSet {
+            guard smartRedactIncludeFaces != oldValue else { return }
+            defaults.set(smartRedactIncludeFaces, forKey: StorageKey.smartRedactIncludeFaces)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var watermarkText: String {
+        didSet {
+            guard watermarkText != oldValue else { return }
+            defaults.set(watermarkText, forKey: StorageKey.watermarkText)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var watermarkIncludeTimestamp: Bool {
+        didSet {
+            guard watermarkIncludeTimestamp != oldValue else { return }
+            defaults.set(watermarkIncludeTimestamp, forKey: StorageKey.watermarkIncludeTimestamp)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var watermarkPosition: WatermarkPosition {
+        didSet {
+            guard watermarkPosition != oldValue else { return }
+            defaults.set(watermarkPosition.rawValue, forKey: StorageKey.watermarkPosition)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var watermarkOpacity: CGFloat {
+        didSet {
+            let clamped = min(max(watermarkOpacity, 0.15), 0.85)
+            if clamped != watermarkOpacity {
+                watermarkOpacity = clamped
+                return
+            }
+            defaults.set(Double(watermarkOpacity), forKey: StorageKey.watermarkOpacity)
+            notifyFeaturesChanged()
+        }
+    }
+
+    public var foldTearEdgeStyle: TearEdgeStyle {
+        didSet {
+            guard foldTearEdgeStyle != oldValue else { return }
+            defaults.set(foldTearEdgeStyle.rawValue, forKey: StorageKey.foldTearEdgeStyle)
             notifyFeaturesChanged()
         }
     }
@@ -202,6 +294,17 @@ public final class FeatureRegistry {
             self.pinClipboardHotkeySpec = nil
         }
 
+        if let data = defaults.data(forKey: StorageKey.delayedCaptureHotkeySpec),
+           let decoded = try? JSONDecoder().decode(HotkeySpec.self, from: data),
+           decoded.isValid {
+            self.delayedCaptureHotkeySpec = decoded
+        } else {
+            self.delayedCaptureHotkeySpec = nil
+        }
+
+        let storedDelay = defaults.integer(forKey: StorageKey.delayedCaptureSeconds)
+        self.delayedCaptureSeconds = storedDelay > 0 ? min(max(storedDelay, 1), 15) : 3
+
         if let data = defaults.data(forKey: StorageKey.defaultColor),
            let decoded = try? JSONDecoder().decode(AnnotationColorPreset.self, from: data) {
             self.defaultColor = decoded
@@ -218,6 +321,13 @@ public final class FeatureRegistry {
 
         let storedFontSize = defaults.double(forKey: StorageKey.defaultFontSize)
         self.defaultFontSize = storedFontSize > 0 ? CGFloat(storedFontSize) : 16.0
+
+        if let rawTextStyle = defaults.string(forKey: StorageKey.defaultTextStyle),
+           let textStyle = TextAnnotationStyle(rawValue: rawTextStyle) {
+            self.defaultTextStyle = textStyle
+        } else {
+            self.defaultTextStyle = .plain
+        }
 
         if let rawMode = defaults.string(forKey: StorageKey.highlightMode),
            let mode = HighlightMode(rawValue: rawMode) {
@@ -241,6 +351,41 @@ public final class FeatureRegistry {
             self.backdropPreset = preset
         } else {
             self.backdropPreset = .studioMist
+        }
+
+        if defaults.object(forKey: StorageKey.smartRedactIncludeFaces) != nil {
+            self.smartRedactIncludeFaces = defaults.bool(forKey: StorageKey.smartRedactIncludeFaces)
+        } else {
+            self.smartRedactIncludeFaces = true
+        }
+
+        if let storedWatermarkText = defaults.string(forKey: StorageKey.watermarkText) {
+            self.watermarkText = storedWatermarkText
+        } else {
+            self.watermarkText = "内部资料 · 仅限参考"
+        }
+
+        if defaults.object(forKey: StorageKey.watermarkIncludeTimestamp) != nil {
+            self.watermarkIncludeTimestamp = defaults.bool(forKey: StorageKey.watermarkIncludeTimestamp)
+        } else {
+            self.watermarkIncludeTimestamp = true
+        }
+
+        if let rawPos = defaults.string(forKey: StorageKey.watermarkPosition),
+           let pos = WatermarkPosition(rawValue: rawPos) {
+            self.watermarkPosition = pos
+        } else {
+            self.watermarkPosition = .bottomRight
+        }
+
+        let storedWatermarkOpacity = defaults.double(forKey: StorageKey.watermarkOpacity)
+        self.watermarkOpacity = storedWatermarkOpacity > 0 ? min(max(CGFloat(storedWatermarkOpacity), 0.15), 0.85) : 0.42
+
+        if let rawTear = defaults.string(forKey: StorageKey.foldTearEdgeStyle),
+           let tear = TearEdgeStyle(rawValue: rawTear) {
+            self.foldTearEdgeStyle = tear
+        } else {
+            self.foldTearEdgeStyle = .zigzag
         }
 
         if defaults.object(forKey: StorageKey.autoHideWorkbenchOnCapture) != nil {
@@ -376,6 +521,16 @@ public final class FeatureRegistry {
         case .feature(let feature):
             return isEnabled(feature) ? current : .pointer
         }
+    }
+
+    /// Builds an immutable `WatermarkConfig` snapshot from current persisted settings.
+    public var watermarkConfig: WatermarkConfig {
+        WatermarkConfig(
+            text: watermarkText,
+            includeTimestamp: watermarkIncludeTimestamp,
+            position: watermarkPosition,
+            opacity: watermarkOpacity
+        )
     }
 
     // MARK: - Persistence Helpers

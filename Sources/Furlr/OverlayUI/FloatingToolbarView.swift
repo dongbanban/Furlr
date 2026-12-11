@@ -62,6 +62,7 @@ public struct FloatingToolbarActions {
     public var onSelectColor: (AnnotationColorPreset) -> Void
     public var onSelectStrokeWidth: (StrokeWidthPreset) -> Void
     public var onSelectFontSize: (CGFloat) -> Void
+    public var onSelectTextStyle: (TextAnnotationStyle) -> Void
     public var onSelectBackdropPreset: (BackdropPreset) -> Void
     public var onTriggerScrollCapture: () -> Void
     public var onTriggerActionPlugin: (PluggableFeature) -> Void
@@ -77,6 +78,7 @@ public struct FloatingToolbarActions {
         onSelectColor: @escaping (AnnotationColorPreset) -> Void = { _ in },
         onSelectStrokeWidth: @escaping (StrokeWidthPreset) -> Void = { _ in },
         onSelectFontSize: @escaping (CGFloat) -> Void = { _ in },
+        onSelectTextStyle: @escaping (TextAnnotationStyle) -> Void = { _ in },
         onSelectBackdropPreset: @escaping (BackdropPreset) -> Void = { _ in },
         onTriggerScrollCapture: @escaping () -> Void = {},
         onTriggerActionPlugin: @escaping (PluggableFeature) -> Void = { _ in },
@@ -91,6 +93,7 @@ public struct FloatingToolbarActions {
         self.onSelectColor = onSelectColor
         self.onSelectStrokeWidth = onSelectStrokeWidth
         self.onSelectFontSize = onSelectFontSize
+        self.onSelectTextStyle = onSelectTextStyle
         self.onSelectBackdropPreset = onSelectBackdropPreset
         self.onTriggerScrollCapture = onTriggerScrollCapture
         self.onTriggerActionPlugin = onTriggerActionPlugin
@@ -112,6 +115,7 @@ public struct FloatingToolbarView: View {
     public let activeColor: AnnotationColorPreset
     public let activeStrokeWidth: StrokeWidthPreset
     public let activeFontSize: CGFloat
+    public let activeTextStyle: TextAnnotationStyle
     public let activeBackdropPreset: BackdropPreset
     public let canUndo: Bool
     public let canRedo: Bool
@@ -137,6 +141,7 @@ public struct FloatingToolbarView: View {
         activeColor: AnnotationColorPreset = .red,
         activeStrokeWidth: StrokeWidthPreset = .medium,
         activeFontSize: CGFloat = 16.0,
+        activeTextStyle: TextAnnotationStyle = .plain,
         activeBackdropPreset: BackdropPreset = .studioMist,
         canUndo: Bool = false,
         canRedo: Bool = false,
@@ -156,6 +161,7 @@ public struct FloatingToolbarView: View {
         self.activeColor = activeColor
         self.activeStrokeWidth = activeStrokeWidth
         self.activeFontSize = activeFontSize
+        self.activeTextStyle = activeTextStyle
         self.activeBackdropPreset = activeBackdropPreset
         self.canUndo = canUndo
         self.canRedo = canRedo
@@ -344,7 +350,7 @@ public struct FloatingToolbarView: View {
         .overlay(
             AlwaysActiveHoverDetector(
                 tooltipTitle: "颜色与样式",
-                tooltipDetail: "\(activeColor.hexString) · \(activeStrokeWidth.title)线 · \(Int(activeFontSize.rounded()))px（点击自定义 RGB）"
+                tooltipDetail: "\(activeColor.hexString) · \(activeStrokeWidth.title)线 · \(Int(activeFontSize.rounded()))px · \(activeTextStyle.shortTitle)"
             ) { hovering in
                 isStyleHovered = hovering
             }
@@ -500,6 +506,40 @@ public struct FloatingToolbarView: View {
                     Text("32")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider()
+
+            // 5. Text Presentation Style (Plain / Pill Backdrop / Callout Bubble)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("文字外观")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    ForEach(TextAnnotationStyle.allCases) { style in
+                        let selected = activeTextStyle == style
+                        Button {
+                            actions.onSelectTextStyle(style)
+                        } label: {
+                            Text(style.shortTitle)
+                                .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? registry.themePalette.accentColor : Color.primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(selected ? registry.themePalette.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .overlay(
+                            AlwaysActiveHoverDetector(
+                                tooltipTitle: "文字外观：\(style.title)",
+                                tooltipDetail: style == .callout ? "气泡支持拖动尖角手柄精确指向目标" : nil
+                            ) { _ in }
+                        )
+                    }
                 }
             }
         }

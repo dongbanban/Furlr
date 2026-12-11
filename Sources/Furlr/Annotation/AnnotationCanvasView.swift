@@ -18,6 +18,10 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             if backingImage == nil {
                 mosaicCache.invalidate()
             }
+            cachedTextSnapBoxes = nil
+            cachedTextSnapBounds = nil
+            textSnapTask?.cancel()
+            textSnapTask = nil
             needsDisplay = true
         }
     }
@@ -26,7 +30,15 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     /// Optional clip region (e.g. active selection rect in screen overlay; nil in full-image LongImageEditorWindow).
     public var clipRect: CGRect? {
-        didSet { needsDisplay = true }
+        didSet {
+            if clipRect != oldValue {
+                cachedTextSnapBoxes = nil
+                cachedTextSnapBounds = nil
+                textSnapTask?.cancel()
+                textSnapTask = nil
+            }
+            needsDisplay = true
+        }
     }
 
     public var activeTool: ActiveTool = .pointer {
@@ -45,6 +57,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     public var activeColor: AnnotationColorPreset = .red
     public var activeStrokeWidth: StrokeWidthPreset = .medium
     public var defaultFontSize: CGFloat = 16.0
+    public var activeTextStyle: TextAnnotationStyle = .plain
     public var highlightMode: HighlightMode = .freehand
     public var mosaicPixelScale: CGFloat = 12.0
     public var mosaicStyle: MosaicStyle = .pixellate
@@ -79,6 +92,13 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     private var editingTextOrigin: CGPoint = .zero
     private var editingTextFontSize: CGFloat = 16.0
     private var editingTextColor: AnnotationColorPreset = .red
+    private var editingTextStyle: TextAnnotationStyle = .plain
+    private var editingCalloutTailPoint: CGPoint?
+
+    // Lazy Vision text-line cache for Click-to-Snap redaction in Mosaic mode
+    private var cachedTextSnapBoxes: [SmartRedactPlugin.DetectedTextLineBox]?
+    private var cachedTextSnapBounds: CGRect?
+    private var textSnapTask: Task<Void, Never>?
 
     public var isEditingText: Bool {
         activeTextBox != nil
@@ -226,6 +246,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             initialText: "",
             fontSize: defaultFontSize,
             color: activeColor,
+            textStyle: activeTextStyle,
+            calloutTailPoint: nil,
             preferredWidth: initialWidth
         )
     }
@@ -248,6 +270,15 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             previewItem = nil
         }
 
+        // Render unified Spotlight scrim first (including any live spotlight being dragged)
+        var allSpotlights = document.items.filter(\.isSpotlight)
+        if let previewItem, previewItem.isSpotlight {
+            allSpotlights.append(previewItem)
+        }
+        if !allSpotlights.isEmpty {
+            CompositeRenderer.drawSpotlights(allSpotlights, in: context, scrimBounds: clipRect ?? bounds)
+        }
+
         func pixellated(for item: AnnotationItem) -> CGImage? {
             guard case .mosaic(_, let itemScale) = item.kind, let backingImage else {
                 return nil
@@ -259,7 +290,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             )
         }
 
-        for item in document.items {
+        for item in document.items where !item.isSpotlight {
             if item.id == editingTextItemID {
                 continue // Draggable inline text box renders while editing
             }
@@ -267,16 +298,18 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 item: item,
                 in: context,
                 canvasBounds: bounds,
-                pixellatedImage: pixellated(for: item)
+                pixellatedImage: pixellated(for: item),
+                sourceImage: backingImage
             )
         }
 
-        if let previewItem {
+        if let previewItem, !previewItem.isSpotlight {
             CompositeRenderer.draw(
                 item: previewItem,
                 in: context,
                 canvasBounds: bounds,
-                pixellatedImage: pixellated(for: previewItem)
+                pixellatedImage: pixellated(for: previewItem),
+                sourceImage: backingImage
             )
         }
         context.restoreGState()
@@ -432,7 +465,9 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                     origin: origin,
                     initialText: existing,
                     fontSize: fontSize,
-                    color: color
+                    color: color,
+                    textStyle: hit.item.textStyle,
+                    calloutTailPoint: hit.item.calloutTailPoint
                 )
                 return true
             }
@@ -524,6 +559,36 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             needsDisplay = true
             return true
 
+        case .spotlight:
+            let item = AnnotationItem(kind: .spotlight(
+                rect: CGRect(origin: point, size: .zero),
+                dimOpacity: AnnotationItem.defaultSpotlightDimOpacity
+            ))
+            interaction = .creating(item: item, origin: point)
+            needsDisplay = true
+            return true
+
+        case .loupe:
+            // Clicking an existing loupe lens allows immediately dragging/detaching it!
+            if allowsSecondaryManipulation, let hit = document.hitTest(at: point), hit.item.isLoupe {
+                document.selectedItemID = hit.item.id
+                document.beginInteractiveEdit()
+                interaction = .editing(itemID: hit.item.id, handle: hit.handle, initialItem: hit.item, origin: point)
+                needsDisplay = true
+                onDocumentChanged?()
+                return true
+            }
+            let item = AnnotationItem(kind: .loupe(
+                sourceCenter: point,
+                loupeCenter: point,
+                radius: 44.0,
+                magnification: AnnotationItem.defaultLoupeMagnification,
+                color: activeColor
+            ))
+            interaction = .creating(item: item, origin: point)
+            needsDisplay = true
+            return true
+
         case .text:
             // Clicking an existing text annotation opens the draggable/removable editor for it
             if allowsSecondaryManipulation,
@@ -535,7 +600,9 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                     origin: origin,
                     initialText: existing,
                     fontSize: fontSize,
-                    color: color
+                    color: color,
+                    textStyle: hit.item.textStyle,
+                    calloutTailPoint: hit.item.calloutTailPoint
                 )
                 return true
             }
@@ -552,7 +619,9 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 origin: origin,
                 initialText: "",
                 fontSize: defaultFontSize,
-                color: activeColor
+                color: activeColor,
+                textStyle: activeTextStyle,
+                calloutTailPoint: nil
             )
             return true
 
@@ -669,6 +738,23 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 let rect = SelectionGeometry.selectionRect(from: origin, to: point, clampedTo: clampedBounds)
                 item.kind = .mosaic(rect: rect, pixelScale: pixelScale)
 
+            case .spotlight(_, let dimOpacity):
+                let rect = SelectionGeometry.selectionRect(from: origin, to: point, clampedTo: clampedBounds)
+                item.kind = .spotlight(rect: rect, dimOpacity: dimOpacity)
+
+            case .loupe(let sourceCenter, _, _, let magnification, let color):
+                let dragRadius = hypot(point.x - sourceCenter.x, point.y - sourceCenter.y)
+                if dragRadius >= 8 {
+                    let clampedRadius = min(max(AnnotationItem.minLoupeRadius, dragRadius), AnnotationItem.maxLoupeRadius)
+                    item.kind = .loupe(
+                        sourceCenter: sourceCenter,
+                        loupeCenter: sourceCenter,
+                        radius: clampedRadius.rounded(),
+                        magnification: magnification,
+                        color: color
+                    )
+                }
+
             default:
                 break
             }
@@ -697,7 +783,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         case .none:
             return false
 
-        case .creating(let item, _):
+        case .creating(let item, let origin):
             interaction = .none
             if isMeaningful(item) {
                 document.append(item)
@@ -705,6 +791,9 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                     document.selectedItemID = nil
                 }
                 onDocumentChanged?()
+            } else if case .mosaic = item.kind {
+                // Single click in Mosaic mode: snap tight redaction bar onto any text line under cursor!
+                attemptTextSnapMosaic(at: origin)
             }
             needsDisplay = true
             return true
@@ -763,6 +852,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         initialText: String,
         fontSize: CGFloat,
         color: AnnotationColorPreset,
+        textStyle: TextAnnotationStyle = .plain,
+        calloutTailPoint: CGPoint? = nil,
         preferredWidth: CGFloat? = nil
     ) {
         commitActiveTextEditorIfNeeded()
@@ -771,6 +862,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         editingTextOrigin = origin
         editingTextFontSize = fontSize
         editingTextColor = color
+        editingTextStyle = textStyle
+        editingCalloutTailPoint = calloutTailPoint
 
         let initialSize = AnnotationItem.measureText(initialText.isEmpty ? "输入文字…" : initialText, fontSize: fontSize)
         let boxWidth = max(preferredWidth ?? 180, initialSize.width + 28)
@@ -873,6 +966,8 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         let existingID = editingTextItemID
         let fontSize = editingTextFontSize
         let color = editingTextColor
+        let textStyle = editingTextStyle
+        let tailPoint = editingCalloutTailPoint
         // Align CoreText draw origin directly with the NSTextView glyph box inside DraggableTextEditorBox (zero commit jump)
         let bodyHeight = max(32, textBox.frame.height - DraggableTextEditorBox.topAccessoryHeight)
         let measured = AnnotationItem.measureText(committedText, fontSize: fontSize)
@@ -882,29 +977,43 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             y: (bodyTopY - DraggableTextEditorBox.textVerticalInset - measured.height).rounded()
         )
         let origin = alignedOrigin
+        let targetBounds = clipRect ?? bounds
 
         textBox.removeFromSuperview()
         activeTextBox = nil
         editingTextItemID = nil
+        editingCalloutTailPoint = nil
         onTextEditingChanged?(false)
 
         if let existingID {
             if committedText.isEmpty {
                 document.deleteItem(id: existingID)
             } else {
-                let updated = AnnotationItem(
+                let rawUpdated = AnnotationItem(
                     id: existingID,
-                    kind: .text(origin: origin, text: committedText, fontSize: fontSize, color: color)
+                    kind: .text(origin: origin, text: committedText, fontSize: fontSize, color: color),
+                    textStyle: textStyle,
+                    calloutTailPoint: tailPoint
                 )
+                let updated = textStyle == .callout
+                    ? rawUpdated.withTextStyle(.callout, clampedTo: targetBounds)
+                    : rawUpdated
                 document.replaceItem(updated)
             }
         } else if !committedText.isEmpty {
-            let item = AnnotationItem(kind: .text(
-                origin: origin,
-                text: committedText,
-                fontSize: fontSize,
-                color: color
-            ))
+            let rawItem = AnnotationItem(
+                kind: .text(
+                    origin: origin,
+                    text: committedText,
+                    fontSize: fontSize,
+                    color: color
+                ),
+                textStyle: textStyle,
+                calloutTailPoint: tailPoint
+            )
+            let item = textStyle == .callout
+                ? rawItem.withTextStyle(.callout, clampedTo: targetBounds)
+                : rawItem
             document.append(item)
             if !allowsSecondaryManipulation {
                 document.selectedItemID = nil
@@ -925,6 +1034,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         textBox.removeFromSuperview()
         activeTextBox = nil
         editingTextItemID = nil
+        editingCalloutTailPoint = nil
         onTextEditingChanged?(false)
 
         if let existingID {
@@ -943,6 +1053,7 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         textBox.removeFromSuperview()
         activeTextBox = nil
         editingTextItemID = nil
+        editingCalloutTailPoint = nil
         onTextEditingChanged?(false)
         if let parent = superview {
             window?.makeFirstResponder(parent)
@@ -967,8 +1078,79 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    /// Updates presentation style (`.plain` / `.pill` / `.callout`) for active & newly created text annotations.
+    public func updateActiveTextStyle(_ style: TextAnnotationStyle) {
+        activeTextStyle = style
+        editingTextStyle = style
+        if style != .callout {
+            editingCalloutTailPoint = nil
+        }
+        needsDisplay = true
+    }
+
+    // MARK: - Click-to-Snap Text Line Redaction (Mosaic Single Click)
+
+    private func attemptTextSnapMosaic(at point: CGPoint) {
+        guard let sourceImage = backingImage else { return }
+        let targetBounds = clipRect ?? bounds
+        guard targetBounds.width >= 8, targetBounds.height >= 8, targetBounds.contains(point) else { return }
+
+        if let cached = cachedTextSnapBoxes, cachedTextSnapBounds == targetBounds {
+            applyTextSnapMosaic(at: point, in: cached)
+            return
+        }
+
+        let cropped: CGImage? = (targetBounds == bounds)
+            ? sourceImage
+            : ClipboardWriter.cropImage(sourceImage, selectionRectInView: targetBounds, viewSize: bounds.size)
+        guard let cropped else { return }
+
+        textSnapTask?.cancel()
+        textSnapTask = Task { @MainActor [weak self] in
+            do {
+                let boxes = try await SmartRedactPlugin.detectTextLineBoxes(
+                    in: cropped,
+                    selectionRectInView: targetBounds
+                )
+                guard !Task.isCancelled, let self else { return }
+                let currentBounds = self.clipRect ?? self.bounds
+                guard currentBounds == targetBounds else { return }
+                self.cachedTextSnapBoxes = boxes
+                self.cachedTextSnapBounds = targetBounds
+                self.applyTextSnapMosaic(at: point, in: boxes)
+            } catch {
+                // Non-fatal: click-to-snap silently degrades to normal drag redaction
+            }
+        }
+    }
+
+    private func applyTextSnapMosaic(at point: CGPoint, in boxes: [SmartRedactPlugin.DetectedTextLineBox]) {
+        guard let hit = SmartRedactPlugin.hitTestTextLineBox(at: point, in: boxes) else { return }
+        let alreadyCovered = document.items.contains { existing in
+            if case .mosaic(let rect, _) = existing.kind {
+                return abs(rect.minX - hit.rectInView.minX) < 2 &&
+                    abs(rect.minY - hit.rectInView.minY) < 2 &&
+                    abs(rect.width - hit.rectInView.width) < 2 &&
+                    abs(rect.height - hit.rectInView.height) < 2
+            }
+            return false
+        }
+        guard !alreadyCovered else { return }
+        let item = AnnotationItem(kind: .mosaic(rect: hit.rectInView, pixelScale: mosaicPixelScale))
+        document.append(item)
+        if !allowsSecondaryManipulation {
+            document.selectedItemID = nil
+        }
+        needsDisplay = true
+        onDocumentChanged?()
+    }
+
     public func teardown() {
         cancelActiveTextEditor()
+        textSnapTask?.cancel()
+        textSnapTask = nil
+        cachedTextSnapBoxes = nil
+        cachedTextSnapBounds = nil
         interaction = .none
         hoveredCounterID = nil
         isHoveringCounterCloseButton = false
@@ -1011,6 +1193,10 @@ public final class AnnotationCanvasView: NSView, NSTextViewDelegate {
              .highlightRect(let rect, _),
              .mosaic(let rect, _):
             return rect.width >= 3 && rect.height >= 3
+        case .spotlight(let rect, _):
+            return rect.width >= 6 && rect.height >= 6
+        case .loupe(_, _, let radius, _, _):
+            return radius >= AnnotationItem.minLoupeRadius
         case .arrow(let start, let end, _, _):
             return hypot(end.x - start.x, end.y - start.y) >= 4
         case .freehand(let points, _, _),

@@ -49,9 +49,15 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         }
     }
 
+    private struct FoldSnapshot {
+        let image: CGImage
+        let logicalSize: CGSize
+        let annotations: [AnnotationItem]
+    }
+
     public let sourceKind: ImageEditorSourceKind
     private var stitchedImage: CGImage?
-    private let logicalSize: CGSize
+    private var logicalSize: CGSize
     private let scaleFactor: CGFloat
     private let registry: FeatureRegistry
     private let hotkeyManager: HotkeyManager
@@ -60,7 +66,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private let documentContainerView: LongImageDocumentView
     private let annotationCanvas: AnnotationCanvasView
     private var editorRootView: LongImageEditorRootView?
-    private var toolbarHostView: NSHostingView<FloatingToolbarView>?
+    private var toolbarHostView: NSHostingView<LongImageEditorBottomBarView>?
     private var tooltipHostView: PassthroughTooltipHostView?
     private var currentToolbarSize: CGSize = .zero
     private var currentBottomDockHeight: CGFloat = 64.0
@@ -70,8 +76,13 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private var activeColor: AnnotationColorPreset
     private var activeStrokeWidth: StrokeWidthPreset
     private var activeFontSize: CGFloat
+    private var activeTextStyle: TextAnnotationStyle
     private var isInspectorActive: Bool = false
     private var isBackdropActive: Bool = false
+    private var isWatermarkActive: Bool = false
+    private var isFoldCutMode: Bool = false
+    private var foldUndoStack: [FoldSnapshot] = []
+    private var foldRedoStack: [FoldSnapshot] = []
     private var activeTasks: [Task<Void, Never>] = []
     private var onConfirmSaveToWorkbench: ((CGImage, CGSize, CGFloat) -> Void)?
     private var onFinished: (() -> Void)?
@@ -89,9 +100,9 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     public static func disabledActionPlugins(for sourceKind: ImageEditorSourceKind) -> Set<PluggableFeature> {
         switch sourceKind {
         case .longScreenshot:
-            return [.pin, .backdrop]
+            return [.pin, .backdrop, .livePin]
         case .clipboardImage, .pinnedImage:
-            return []
+            return [.livePin]
         }
     }
 
@@ -177,6 +188,11 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         Self.disabledActionPlugins(for: sourceKind)
     }
 
+    private var supportsFoldCut: Bool {
+        sourceKind == .longScreenshot
+            || logicalSize.height >= (LongImageFoldEngine.minimumCutPoints + LongImageFoldEngine.minimumRemainingEdgePoints * 2 + 24)
+    }
+
     public init(
         stitchedImage: CGImage,
         scaleFactor: CGFloat,
@@ -198,6 +214,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         self.activeColor = registry.defaultColor
         self.activeStrokeWidth = registry.defaultStrokeWidth
         self.activeFontSize = registry.defaultFontSize
+        self.activeTextStyle = registry.defaultTextStyle
         self.onConfirmSaveToWorkbench = onConfirmSaveToWorkbench
         self.onFinished = onFinished
 
@@ -208,6 +225,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         self.annotationCanvas.activeColor = registry.defaultColor
         self.annotationCanvas.activeStrokeWidth = registry.defaultStrokeWidth
         self.annotationCanvas.defaultFontSize = registry.defaultFontSize
+        self.annotationCanvas.activeTextStyle = registry.defaultTextStyle
         self.annotationCanvas.highlightMode = registry.highlightMode
         self.annotationCanvas.mosaicPixelScale = registry.mosaicPixelScale
         self.annotationCanvas.mosaicStyle = registry.mosaicStyle
@@ -416,7 +434,7 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         }
     }
 
-    private func measuredSizeForToolbar(_ host: NSHostingView<FloatingToolbarView>) -> CGSize {
+    private func measuredSizeForToolbar(_ host: NSHostingView<LongImageEditorBottomBarView>) -> CGSize {
         host.invalidateIntrinsicContentSize()
         host.layoutSubtreeIfNeeded()
         var size = host.fittingSize
@@ -428,7 +446,11 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
 
     private func wireCallbacks() {
         annotationCanvas.onDocumentChanged = { [weak self] in
-            self?.refreshToolbar()
+            guard let self else { return }
+            if self.annotationCanvas.document.canUndo {
+                self.foldRedoStack.removeAll()
+            }
+            self.refreshToolbar()
         }
         annotationCanvas.onTextEditingChanged = { [weak self] isEditing in
             self?.hotkeyManager.setSuspended(isEditing, reason: .textInputActive)
@@ -440,7 +462,21 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             self?.saveToFile()
         }
         documentContainerView.onCancelRequested = { [weak self] in
-            self?.closeAndRelease()
+            guard let self else { return }
+            if self.isFoldCutMode {
+                self.setFoldCutMode(false)
+            } else {
+                self.closeAndRelease()
+            }
+        }
+        documentContainerView.onUndoRequested = { [weak self] in
+            self?.performUndo() ?? false
+        }
+        documentContainerView.onRedoRequested = { [weak self] in
+            self?.performRedo() ?? false
+        }
+        documentContainerView.onFoldCutBandCommitted = { [weak self] range in
+            self?.performFoldCut(range: range)
         }
         documentContainerView.onCopyInspectorHex = { [weak self] value in
             ClipboardWriter.writeText(value)
@@ -469,7 +505,156 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         }
     }
 
+    private func setFoldCutMode(_ enabled: Bool) {
+        let next = enabled && supportsFoldCut
+        guard isFoldCutMode != next else { return }
+        if next {
+            annotationCanvas.commitActiveTextEditorIfNeeded()
+            if isInspectorActive {
+                isInspectorActive = false
+                documentContainerView.inspectorEngine = nil
+            }
+            activeTool = .pointer
+            annotationCanvas.activeTool = .pointer
+            documentContainerView.activeTool = .pointer
+        }
+        isFoldCutMode = next
+        documentContainerView.isFoldCutMode = next
+        invalidateCursorRects(for: documentContainerView)
+        documentContainerView.refreshCursorForCurrentMouseLocation()
+        refreshToolbar()
+        if next {
+            FeedbackToastHUD.shared.show(
+                message: "上下拖选要省略的中间片段，松手即生成撕裂折叠缝（Esc 退出）",
+                symbol: "scissors",
+                onScreen: screen?.visibleFrame,
+                duration: 2.2
+            )
+        }
+    }
+
+    private func performFoldCut(range: ClosedRange<CGFloat>) {
+        guard let currentImage = stitchedImage else { return }
+        annotationCanvas.commitActiveTextEditorIfNeeded()
+        guard let result = LongImageFoldEngine.foldCut(
+            source: currentImage,
+            scaleFactor: scaleFactor,
+            cutRangeInView: range,
+            tearStyle: registry.foldTearEdgeStyle
+        ) else {
+            FeedbackToastHUD.shared.show(
+                message: "裁切区域过窄或靠近边缘，请拖选更宽的中间片段",
+                symbol: "info.circle.fill",
+                onScreen: screen?.visibleFrame,
+                duration: 1.8
+            )
+            return
+        }
+
+        let currentAnnotations = annotationCanvas.document.items
+        foldUndoStack.append(FoldSnapshot(
+            image: currentImage,
+            logicalSize: logicalSize,
+            annotations: currentAnnotations
+        ))
+        foldRedoStack.removeAll()
+
+        let adjustedAnnotations = LongImageFoldEngine.adjustAnnotations(
+            currentAnnotations,
+            afterRemovingBand: range,
+            seamGapPoints: result.seamGapPoints
+        )
+        applyFoldImageState(
+            result.image,
+            logicalSize: result.newLogicalSize,
+            annotations: adjustedAnnotations
+        )
+        let removedPx = Int((result.removedPoints * scaleFactor).rounded())
+        FeedbackToastHUD.shared.show(
+            message: "已折叠省略 \(removedPx) px（支持 ⌘Z 撤销）",
+            symbol: "scissors",
+            onScreen: screen?.visibleFrame,
+            duration: 1.9
+        )
+    }
+
+    private func applyFoldImageState(
+        _ nextImage: CGImage,
+        logicalSize nextLogicalSize: CGSize,
+        annotations nextAnnotations: [AnnotationItem]
+    ) {
+        stitchedImage = nextImage
+        logicalSize = nextLogicalSize
+        let nextBounds = CGRect(origin: .zero, size: nextLogicalSize)
+        documentContainerView.updateImage(nextImage, frameSize: nextLogicalSize)
+        annotationCanvas.frame = nextBounds
+        annotationCanvas.backingImage = nextImage
+        annotationCanvas.mosaicCache.invalidate()
+        annotationCanvas.document.replaceAllItemsWithoutUndo(nextAnnotations)
+        annotationCanvas.needsDisplay = true
+        if isInspectorActive {
+            documentContainerView.inspectorEngine = PixelInspectorEngine(image: nextImage)
+        }
+        if !supportsFoldCut && isFoldCutMode {
+            isFoldCutMode = false
+            documentContainerView.isFoldCutMode = false
+        }
+        self.title = "\(sourceKind.windowTitlePrefix)（\(nextImage.width) × \(nextImage.height)）"
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        refreshToolbar()
+    }
+
+    @discardableResult
+    private func performUndo() -> Bool {
+        if annotationCanvas.document.undo() {
+            annotationCanvas.needsDisplay = true
+            refreshToolbar()
+            return true
+        }
+        if let previous = foldUndoStack.popLast(), let currentImage = stitchedImage {
+            foldRedoStack.append(FoldSnapshot(
+                image: currentImage,
+                logicalSize: logicalSize,
+                annotations: annotationCanvas.document.items
+            ))
+            applyFoldImageState(
+                previous.image,
+                logicalSize: previous.logicalSize,
+                annotations: previous.annotations
+            )
+            return true
+        }
+        return false
+    }
+
+    @discardableResult
+    private func performRedo() -> Bool {
+        if annotationCanvas.document.redo() {
+            annotationCanvas.needsDisplay = true
+            refreshToolbar()
+            return true
+        }
+        if let next = foldRedoStack.popLast(), let currentImage = stitchedImage {
+            foldUndoStack.append(FoldSnapshot(
+                image: currentImage,
+                logicalSize: logicalSize,
+                annotations: annotationCanvas.document.items
+            ))
+            applyFoldImageState(
+                next.image,
+                logicalSize: next.logicalSize,
+                annotations: next.annotations
+            )
+            return true
+        }
+        return false
+    }
+
     private func selectTool(_ tool: ActiveTool) {
+        if isFoldCutMode {
+            isFoldCutMode = false
+            documentContainerView.isFoldCutMode = false
+        }
         if isInspectorActive {
             isInspectorActive = false
             documentContainerView.inspectorEngine = nil
@@ -496,7 +681,8 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if flags.contains(.command) {
             let key = event.charactersIgnoringModifiers?.lowercased()
             if key == "z" {
-                return annotationCanvas.handleKeyDown(event)
+                _ = flags.contains(.shift) ? performRedo() : performUndo()
+                return true
             }
             if key == "c" {
                 confirmAndCopy()
@@ -545,10 +731,14 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if !registry.isEnabled(.backdrop) && isBackdropActive {
             isBackdropActive = false
         }
+        if !registry.isEnabled(.watermark) && isWatermarkActive {
+            isWatermarkActive = false
+        }
         annotationCanvas.activeTool = activeTool
         annotationCanvas.activeColor = registry.isPaletteVisible ? activeColor : registry.defaultColor
         annotationCanvas.activeStrokeWidth = registry.isPaletteVisible ? activeStrokeWidth : registry.defaultStrokeWidth
         annotationCanvas.defaultFontSize = activeFontSize
+        annotationCanvas.activeTextStyle = registry.isPaletteVisible ? activeTextStyle : registry.defaultTextStyle
         annotationCanvas.highlightMode = registry.highlightMode
         annotationCanvas.mosaicPixelScale = registry.mosaicPixelScale
         annotationCanvas.mosaicStyle = registry.mosaicStyle
@@ -602,6 +792,10 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         case .smartRedact:
             runSmartRedactPlugin()
         case .inspector:
+            if isFoldCutMode {
+                isFoldCutMode = false
+                documentContainerView.isFoldCutMode = false
+            }
             isInspectorActive.toggle()
             documentContainerView.inspectorEngine = isInspectorActive ? stitchedImage.flatMap { PixelInspectorEngine(image: $0) } : nil
             documentContainerView.refreshCursorForCurrentMouseLocation()
@@ -615,6 +809,15 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
                     onScreen: screen?.visibleFrame
                 )
             }
+            refreshToolbar()
+        case .watermark:
+            isWatermarkActive.toggle()
+            FeedbackToastHUD.shared.show(
+                message: isWatermarkActive ? "已开启「\(registry.watermarkPosition.title)」水印，输出时自动叠加" : "已关闭本次输出水印",
+                symbol: PluggableFeature.watermark.symbolName,
+                onScreen: screen?.visibleFrame,
+                duration: 1.5
+            )
             refreshToolbar()
         case .tableExtract:
             runTableExtractPlugin()
@@ -640,6 +843,15 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
     private func renderCurrentOutput() -> (image: CGImage, logicalSize: CGSize)? {
         guard var output = renderCurrentComposited() else { return nil }
         var outputLogicalSize = logicalSize
+        if isWatermarkActive,
+           registry.isEnabled(.watermark),
+           let stamped = WatermarkPlugin.applyWatermark(
+            to: output,
+            scaleFactor: scaleFactor,
+            config: registry.watermarkConfig
+           ) {
+            output = stamped
+        }
         if isBackdropActive,
            registry.isEnabled(.backdrop),
            !disabledActionPlugins.contains(.backdrop) {
@@ -699,20 +911,40 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         guard let image = stitchedImage else { return }
         let docBounds = CGRect(origin: .zero, size: logicalSize)
         let pixelScale = registry.mosaicPixelScale
+        let includeFaces = registry.smartRedactIncludeFaces
         let screenFrame = screen?.visibleFrame
         let subject = sourceKind.scanSubjectTitle
-        FeedbackToastHUD.shared.show(message: "正在扫描\(subject)内的敏感信息…", symbol: PluggableFeature.smartRedact.symbolName, onScreen: screenFrame, duration: 1.0)
+        FeedbackToastHUD.shared.show(
+            message: includeFaces ? "正在扫描\(subject)内的敏感信息与人脸头像…" : "正在扫描\(subject)内的敏感信息…",
+            symbol: PluggableFeature.smartRedact.symbolName,
+            onScreen: screenFrame,
+            duration: 1.0
+        )
         let task = Task { @MainActor [weak self] in
             do {
-                let items = try await SmartRedactPlugin.generateMosaicItems(in: image, selectionRectInView: docBounds, pixelScale: pixelScale)
+                let result = try await SmartRedactPlugin.generateRedactionResult(
+                    in: image,
+                    selectionRectInView: docBounds,
+                    pixelScale: pixelScale,
+                    includeFaces: includeFaces
+                )
                 guard let self, !Task.isCancelled else { return }
+                let items = result.allItems
                 if items.isEmpty {
-                    FeedbackToastHUD.shared.show(message: "未在\(subject)内识别到敏感信息", symbol: "info.circle.fill", onScreen: screenFrame)
+                    FeedbackToastHUD.shared.show(
+                        message: includeFaces ? "未在\(subject)内识别到敏感信息或人脸头像" : "未在\(subject)内识别到敏感信息",
+                        symbol: "info.circle.fill",
+                        onScreen: screenFrame
+                    )
                 } else {
                     self.annotationCanvas.document.appendBatch(items)
                     self.annotationCanvas.needsDisplay = true
                     self.refreshToolbar()
-                    FeedbackToastHUD.shared.show(message: "已智能打码 \(items.count) 处敏感信息（支持 ⌘Z 撤销）", symbol: PluggableFeature.smartRedact.symbolName, onScreen: screenFrame)
+                    FeedbackToastHUD.shared.show(
+                        message: result.toastSummary,
+                        symbol: PluggableFeature.smartRedact.symbolName,
+                        onScreen: screenFrame
+                    )
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -770,6 +1002,9 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
         if isBackdropActive {
             activePlugins.insert(.backdrop)
         }
+        if isWatermarkActive {
+            activePlugins.insert(.watermark)
+        }
         let confirmTip = registry.isEnabled(.workbench)
             ? "确定并复制（同步存入工作台） (Return)"
             : "确定并复制到剪贴板 (Return)"
@@ -803,6 +1038,16 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
                 }
                 self.refreshToolbar()
             },
+            onSelectTextStyle: { [weak self] style in
+                guard let self else { return }
+                self.activeTextStyle = style
+                self.annotationCanvas.updateActiveTextStyle(style)
+                let docBounds = CGRect(origin: .zero, size: self.logicalSize)
+                if self.annotationCanvas.document.restyleSelectedText(to: style, clampedTo: docBounds) {
+                    self.annotationCanvas.needsDisplay = true
+                }
+                self.refreshToolbar()
+            },
             onSelectBackdropPreset: { [weak self] preset in
                 guard let self else { return }
                 self.registry.backdropPreset = preset
@@ -816,16 +1061,10 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
                 self?.saveToFile(format: format)
             },
             onUndo: { [weak self] in
-                if self?.annotationCanvas.document.undo() == true {
-                    self?.annotationCanvas.needsDisplay = true
-                    self?.refreshToolbar()
-                }
+                _ = self?.performUndo()
             },
             onRedo: { [weak self] in
-                if self?.annotationCanvas.document.redo() == true {
-                    self?.annotationCanvas.needsDisplay = true
-                    self?.refreshToolbar()
-                }
+                _ = self?.performRedo()
             },
             onCancel: { [weak self] in
                 self?.closeAndRelease()
@@ -844,9 +1083,10 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             activeColor: activeColor,
             activeStrokeWidth: activeStrokeWidth,
             activeFontSize: activeFontSize,
+            activeTextStyle: activeTextStyle,
             activeBackdropPreset: registry.backdropPreset,
-            canUndo: doc.canUndo,
-            canRedo: doc.canRedo,
+            canUndo: doc.canUndo || !foldUndoStack.isEmpty,
+            canRedo: doc.canRedo || !foldRedoStack.isEmpty,
             activePluginFeatures: activePlugins,
             isPreviewMode: false,
             hideScrollCaptureButton: true,
@@ -857,12 +1097,23 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             actions: actions
         )
 
-        let host: NSHostingView<FloatingToolbarView>
+        let bottomBar = LongImageEditorBottomBarView(
+            showsFoldCutButton: supportsFoldCut,
+            isFoldCutActive: isFoldCutMode,
+            tearStyleTitle: registry.foldTearEdgeStyle.title,
+            onToggleFoldCut: { [weak self] in
+                guard let self else { return }
+                self.setFoldCutMode(!self.isFoldCutMode)
+            },
+            toolbar: toolbarView
+        )
+
+        let host: NSHostingView<LongImageEditorBottomBarView>
         if let existing = toolbarHostView {
-            existing.rootView = toolbarView
+            existing.rootView = bottomBar
             host = existing
         } else {
-            host = NSHostingView(rootView: toolbarView)
+            host = NSHostingView(rootView: bottomBar)
             host.sizingOptions = [.intrinsicContentSize]
             host.wantsLayer = true
             host.layer?.backgroundColor = NSColor.clear.cgColor
@@ -966,6 +1217,8 @@ public final class LongImageEditorWindow: NSWindow, NSWindowDelegate {
             task.cancel()
         }
         activeTasks.removeAll()
+        foldUndoStack.removeAll()
+        foldRedoStack.removeAll()
         hotkeyManager.setSuspended(false, reason: .textInputActive)
         hotkeyManager.setSuspended(false, reason: .editorWindowActive)
         annotationCanvas.teardown()
@@ -1003,6 +1256,43 @@ private final class LongImageEditorRootView: NSView {
     }
 }
 
+private struct LongImageEditorBottomBarView: View {
+    let showsFoldCutButton: Bool
+    let isFoldCutActive: Bool
+    let tearStyleTitle: String
+    let onToggleFoldCut: () -> Void
+    let toolbar: FloatingToolbarView
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if showsFoldCutButton {
+                UniformIconButton(
+                    symbol: "scissors",
+                    tooltipTitle: "折叠撕裂裁切",
+                    tooltipDetail: isFoldCutActive
+                        ? "上下拖选省略中间片段（当前：\(tearStyleTitle) · 再次点击退出）"
+                        : "去掉长图中间多余片段并生成「\(tearStyleTitle)」",
+                    isSelected: isFoldCutActive
+                ) {
+                    onToggleFoldCut()
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 5)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                )
+                .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 3)
+            }
+
+            toolbar
+        }
+        .fixedSize()
+        .furlrThemed(registry: toolbar.registry)
+    }
+}
+
 /// NSClipView subclass keeping smaller clipboard/pinned images centered inside the editor viewport
 /// while allowing oversized or tall long images to scroll freely.
 @MainActor
@@ -1027,7 +1317,9 @@ private final class LongImageDocumentView: NSView {
     private var image: CGImage?
     private let scaleFactor: CGFloat
     private let annotationCanvas: AnnotationCanvasView
+    private let foldOverlayView: FoldCutBandOverlayView
     private var hoverTrackingArea: NSTrackingArea?
+    private var foldDragAnchorY: CGFloat?
 
     var inspectorEngine: PixelInspectorEngine? {
         didSet {
@@ -1039,6 +1331,17 @@ private final class LongImageDocumentView: NSView {
         didSet { needsDisplay = true }
     }
 
+    var isFoldCutMode: Bool = false {
+        didSet {
+            if !isFoldCutMode {
+                foldDragAnchorY = nil
+                foldOverlayView.activeBand = nil
+            }
+            window?.invalidateCursorRects(for: self)
+            refreshCursorForCurrentMouseLocation()
+        }
+    }
+
     var activeTool: ActiveTool = .pointer {
         didSet {
             window?.invalidateCursorRects(for: self)
@@ -1048,6 +1351,9 @@ private final class LongImageDocumentView: NSView {
     var onConfirmRequested: (() -> Void)?
     var onSaveRequested: (() -> Void)?
     var onCancelRequested: (() -> Void)?
+    var onUndoRequested: (() -> Bool)?
+    var onRedoRequested: (() -> Bool)?
+    var onFoldCutBandCommitted: ((ClosedRange<CGFloat>) -> Void)?
     var onShortcutKey: ((String) -> Bool)?
     var onCopyInspectorHex: ((String) -> Void)?
 
@@ -1071,6 +1377,9 @@ private final class LongImageDocumentView: NSView {
     func desiredCursor(at point: CGPoint) -> NSCursor? {
         if annotationCanvas.activeTextBoxContains(point) {
             return nil
+        }
+        if isFoldCutMode {
+            return .resizeUpDown
         }
         if inspectorEngine != nil {
             return .crosshair
@@ -1139,10 +1448,14 @@ private final class LongImageDocumentView: NSView {
         self.image = image
         self.scaleFactor = max(1.0, scaleFactor)
         self.annotationCanvas = annotationCanvas
+        self.foldOverlayView = FoldCutBandOverlayView(frame: CGRect(origin: .zero, size: frame.size), scaleFactor: max(1.0, scaleFactor))
         super.init(frame: frame)
         annotationCanvas.frame = bounds
         annotationCanvas.autoresizingMask = [.width, .height]
         addSubview(annotationCanvas)
+        foldOverlayView.frame = bounds
+        foldOverlayView.autoresizingMask = [.width, .height]
+        addSubview(foldOverlayView)
     }
 
     @available(*, unavailable)
@@ -1150,10 +1463,22 @@ private final class LongImageDocumentView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func updateImage(_ nextImage: CGImage, frameSize: CGSize) {
+        self.image = nextImage
+        self.frame.size = frameSize
+        self.annotationCanvas.frame = bounds
+        self.foldOverlayView.frame = bounds
+        self.foldOverlayView.activeBand = nil
+        self.foldDragAnchorY = nil
+        needsDisplay = true
+    }
+
     func clearImage() {
         image = nil
         inspectorEngine = nil
         inspectorSnapshot = nil
+        foldDragAnchorY = nil
+        foldOverlayView.activeBand = nil
         needsDisplay = true
     }
 
@@ -1166,9 +1491,23 @@ private final class LongImageDocumentView: NSView {
         }
     }
 
+    private func clampedFoldY(_ y: CGFloat) -> CGFloat {
+        let edge = LongImageFoldEngine.minimumRemainingEdgePoints
+        let minY = min(edge, bounds.height * 0.5)
+        let maxY = max(minY, bounds.height - edge)
+        return min(max(minY, y), maxY)
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        if isFoldCutMode {
+            let y = clampedFoldY(point.y)
+            foldDragAnchorY = y
+            foldOverlayView.activeBand = y...y
+            NSCursor.resizeUpDown.set()
+            return
+        }
         if let engine = inspectorEngine {
             let snap = inspectorSnapshot ?? engine.inspect(viewPoint: point, viewSize: bounds.size, scaleFactor: scaleFactor)
             if let snap {
@@ -1182,6 +1521,14 @@ private final class LongImageDocumentView: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if isFoldCutMode, let anchorY = foldDragAnchorY {
+            let currentY = clampedFoldY(point.y)
+            let lo = min(anchorY, currentY)
+            let hi = max(anchorY, currentY)
+            foldOverlayView.activeBand = lo...hi
+            NSCursor.resizeUpDown.set()
+            return
+        }
         _ = annotationCanvas.handleMouseDragged(to: point, modifiers: event.modifierFlags)
         if annotationCanvas.isDraggingCounter {
             NSCursor.closedHand.set()
@@ -1190,6 +1537,20 @@ private final class LongImageDocumentView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if isFoldCutMode, let anchorY = foldDragAnchorY {
+            let currentY = clampedFoldY(point.y)
+            let lo = min(anchorY, currentY)
+            let hi = max(anchorY, currentY)
+            foldDragAnchorY = nil
+            foldOverlayView.activeBand = nil
+            if hi - lo >= 4.0 {
+                onFoldCutBandCommitted?(lo...hi)
+            }
+            if let nextCursor = desiredCursor(at: point) {
+                nextCursor.set()
+            }
+            return
+        }
         _ = annotationCanvas.handleMouseUp()
         annotationCanvas.handleMouseMoved(to: point)
         if let nextCursor = desiredCursor(at: point) {
@@ -1198,6 +1559,11 @@ private final class LongImageDocumentView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if !annotationCanvas.isEditingText, flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
+            let handled = flags.contains(.shift) ? (onRedoRequested?() ?? false) : (onUndoRequested?() ?? false)
+            if handled { return }
+        }
         if annotationCanvas.handleKeyDown(event) { return }
         if event.keyCode == 53 {
             onCancelRequested?()
@@ -1207,7 +1573,7 @@ private final class LongImageDocumentView: NSView {
             onConfirmRequested?()
             return
         }
-        if event.modifierFlags.contains(.command) {
+        if flags.contains(.command) {
             let key = event.charactersIgnoringModifiers?.lowercased()
             if key == "c" {
                 onConfirmRequested?()
@@ -1218,7 +1584,6 @@ private final class LongImageDocumentView: NSView {
                 return
             }
         }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if (flags.isEmpty || flags == .shift),
            let chars = event.charactersIgnoringModifiers,
            chars.count == 1,
@@ -1226,5 +1591,82 @@ private final class LongImageDocumentView: NSView {
             return
         }
         super.keyDown(with: event)
+    }
+}
+
+/// Non-interactive overlay rendering the vertical red omission band and pixel badge during Fold Cut dragging.
+@MainActor
+private final class FoldCutBandOverlayView: NSView {
+    private let scaleFactor: CGFloat
+
+    var activeBand: ClosedRange<CGFloat>? {
+        didSet { needsDisplay = true }
+    }
+
+    init(frame: CGRect, scaleFactor: CGFloat) {
+        self.scaleFactor = scaleFactor
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let band = activeBand, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let bandHeight = band.upperBound - band.lowerBound
+        let rect = CGRect(x: 0, y: band.lowerBound, width: bounds.width, height: bandHeight)
+
+        ctx.saveGState()
+        // Translucent crimson omission fill
+        ctx.setFillColor(NSColor.systemRed.withAlphaComponent(0.20).cgColor)
+        ctx.fill(rect)
+
+        // Crisp top & bottom dashed tear guides
+        ctx.setStrokeColor(NSColor.systemRed.withAlphaComponent(0.92).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.setLineDash(phase: 0, lengths: [6, 4])
+        ctx.move(to: CGPoint(x: 0, y: band.lowerBound))
+        ctx.addLine(to: CGPoint(x: bounds.width, y: band.lowerBound))
+        ctx.move(to: CGPoint(x: 0, y: band.upperBound))
+        ctx.addLine(to: CGPoint(x: bounds.width, y: band.upperBound))
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        // Centered omission pixel height pill
+        let removedPx = Int((bandHeight * scaleFactor).rounded())
+        let label = bandHeight >= LongImageFoldEngine.minimumCutPoints
+            ? "折叠省略 \(removedPx) px · 松手裁切"
+            : "继续上下拖动（至少 \(Int((LongImageFoldEngine.minimumCutPoints * scaleFactor).rounded())) px）"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor.white
+        ]
+        let nsLabel = label as NSString
+        let textSize = nsLabel.size(withAttributes: attrs)
+        let pillW = textSize.width + 20
+        let pillH = textSize.height + 10
+        let pillRect = CGRect(
+            x: max(8, (bounds.width - pillW) / 2.0).rounded(),
+            y: min(max(8, rect.midY - pillH / 2.0), max(8, bounds.height - pillH - 8)).rounded(),
+            width: pillW,
+            height: pillH
+        )
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2.0, cornerHeight: pillH / 2.0, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(pillPath)
+        ctx.setFillColor(NSColor.systemRed.withAlphaComponent(0.88).cgColor)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        nsLabel.draw(
+            at: CGPoint(x: pillRect.minX + 10, y: pillRect.minY + 5),
+            withAttributes: attrs
+        )
     }
 }

@@ -54,6 +54,8 @@ public struct WorkbenchView: View {
     public var targetScreenFrame: () -> CGRect?
 
     @State private var showClearConfirmPopover: Bool = false
+    @State private var showPDFExportPopover: Bool = false
+    @State private var pdfSizingMode: PDFPageSizingMode = .fitImage
     @State private var isExternalDropTargeted: Bool = false
 
     public init(
@@ -137,6 +139,7 @@ public struct WorkbenchView: View {
         .onChange(of: store.isBatchSelecting) { _, selecting in
             if selecting {
                 showClearConfirmPopover = false
+                showPDFExportPopover = false
             }
         }
         .furlrThemed(registry: registry)
@@ -306,7 +309,7 @@ public struct WorkbenchView: View {
                             tooltipTitle: store.isBatchSelecting ? "退出批量选择 (Esc)" : "批量选择",
                             tooltipDetail: store.isBatchSelecting
                                 ? "取消选择并返回普通浏览模式"
-                                : "多选截图以批量删除（也可 ⌘+点击 缩略图快速进入）",
+                                : "多选截图以批量删除或合并导出 PDF（也可 ⌘+点击 快速进入）",
                             isSelected: store.isBatchSelecting
                         ) {
                             withAnimation(.easeInOut(duration: 0.16)) {
@@ -316,11 +319,42 @@ public struct WorkbenchView: View {
 
                         if !store.isBatchSelecting {
                             UniformIconButton(
+                                symbol: "doc.richtext",
+                                tooltipTitle: "合并导出 PDF",
+                                tooltipDetail: "将工作台全部 \(store.items.count) 张图片按当前顺序合并为多页 PDF"
+                            ) {
+                                showClearConfirmPopover = false
+                                showPDFExportPopover.toggle()
+                            }
+                            .popover(isPresented: $showPDFExportPopover, arrowEdge: .bottom) {
+                                WorkbenchPDFExportPopoverContent(
+                                    itemCount: store.items.count,
+                                    sizingMode: $pdfSizingMode,
+                                    onCancel: {
+                                        showPDFExportPopover = false
+                                    },
+                                    onExport: {
+                                        let targets = store.items
+                                        let mode = pdfSizingMode
+                                        showPDFExportPopover = false
+                                        if WorkbenchPDFExporter.exportPDFWithPanel(items: targets, sizingMode: mode) {
+                                            FeedbackToastHUD.shared.show(
+                                                message: "已合并导出 \(targets.count) 页 PDF 文件",
+                                                symbol: "doc.richtext",
+                                                onScreen: targetScreenFrame()
+                                            )
+                                        }
+                                    }
+                                )
+                            }
+
+                            UniformIconButton(
                                 symbol: "trash",
                                 tooltipTitle: "清空工作台",
                                 tooltipDetail: "移除全部 \(store.items.count) 张图片",
                                 tone: .destructive
                             ) {
+                                showPDFExportPopover = false
                                 showClearConfirmPopover.toggle()
                             }
                             .popover(isPresented: $showClearConfirmPopover, arrowEdge: .bottom) {
@@ -397,6 +431,83 @@ public struct WorkbenchView: View {
     }
 }
 
+// MARK: - Multi-Image PDF Export Popover
+
+private struct WorkbenchPDFExportPopoverContent: View {
+    let itemCount: Int
+    @Binding var sizingMode: PDFPageSizingMode
+    let onCancel: () -> Void
+    let onExport: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.richtext")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.accent)
+                Text("合并导出 PDF（共 \(itemCount) 页）")
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(PDFPageSizingMode.allCases) { mode in
+                    let isSelected = sizingMode == mode
+                    Button {
+                        sizingMode = mode
+                    } label: {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                                .font(.system(size: 13))
+                                .foregroundStyle(isSelected ? AppTheme.accent : Color.secondary)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mode.title)
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(Color.primary)
+                                Text(mode.detail)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(Color.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? AppTheme.accent.opacity(0.10) : Color.primary.opacity(0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isSelected ? AppTheme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") {
+                    onCancel()
+                }
+                .controlSize(.small)
+                .keyboardShortcut(.cancelAction)
+
+                Button("导出 PDF…") {
+                    onExport()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(12)
+        .frame(width: 278)
+        .furlrThemed()
+    }
+}
+
 // MARK: - Normal Gallery Mode (Fixed Square Cached Thumbnails, Drag Reorder, Copy/Save/Remove, Click to Enlarge)
 
 private struct WorkbenchNormalGalleryView: View {
@@ -412,6 +523,8 @@ private struct WorkbenchNormalGalleryView: View {
     @State private var marqueeCurrent: CGPoint?
     @State private var marqueeInitialSelection: Set<UUID> = []
     @State private var marqueeAdditive: Bool = false
+    @State private var showBatchPDFExportPopover: Bool = false
+    @State private var batchPDFSizingMode: PDFPageSizingMode = .fitImage
 
     private static let coordSpace = "workbenchGallerySpace"
     private static let tileSize: CGFloat = 128
@@ -557,7 +670,7 @@ private struct WorkbenchNormalGalleryView: View {
             Text(
                 hasSelection
                     ? "已选择 \(selectedCount) / \(totalCount) 张截图"
-                    : "点击或拖拽框选要删除的截图（支持 ⇧ 连续选择、⌘A 全选）"
+                    : "点击或拖拽框选截图以批量删除或导出 PDF（支持 ⇧ 连续选择、⌘A 全选）"
             )
             .font(.system(size: 11.5, weight: hasSelection ? .medium : .regular))
             .foregroundStyle(hasSelection ? Color.primary : Color.secondary)
@@ -578,10 +691,42 @@ private struct WorkbenchNormalGalleryView: View {
             }
 
             UniformIconButton(
+                symbol: "doc.richtext",
+                tooltipTitle: hasSelection ? "合并导出选中的 \(selectedCount) 张为 PDF" : "合并导出 PDF",
+                tooltipDetail: hasSelection ? "按工作台当前排序将已选截图合并为多页 PDF" : "请先选择至少 1 张截图",
+                isDisabled: !hasSelection
+            ) {
+                store.isBatchDeleteConfirmationPresented = false
+                showBatchPDFExportPopover.toggle()
+            }
+            .popover(isPresented: $showBatchPDFExportPopover, arrowEdge: .top) {
+                WorkbenchPDFExportPopoverContent(
+                    itemCount: selectedCount,
+                    sizingMode: $batchPDFSizingMode,
+                    onCancel: {
+                        showBatchPDFExportPopover = false
+                    },
+                    onExport: {
+                        let targets = store.items.filter { store.isSelected(id: $0.id) }
+                        let mode = batchPDFSizingMode
+                        showBatchPDFExportPopover = false
+                        if !targets.isEmpty, WorkbenchPDFExporter.exportPDFWithPanel(items: targets, sizingMode: mode) {
+                            FeedbackToastHUD.shared.show(
+                                message: "已合并导出选中的 \(targets.count) 页 PDF 文件",
+                                symbol: "doc.richtext",
+                                onScreen: targetScreenFrame()
+                            )
+                        }
+                    }
+                )
+            }
+
+            UniformIconButton(
                 symbol: "xmark",
                 tooltipTitle: "退出批量选择 (Esc)",
                 tooltipDetail: "取消选择并返回普通浏览模式"
             ) {
+                showBatchPDFExportPopover = false
                 withAnimation(.easeInOut(duration: 0.16)) {
                     store.exitBatchSelection()
                 }
@@ -594,6 +739,7 @@ private struct WorkbenchNormalGalleryView: View {
                 isDisabled: !hasSelection,
                 tone: .destructiveProminent
             ) {
+                showBatchPDFExportPopover = false
                 store.isBatchDeleteConfirmationPresented.toggle()
             }
             .popover(isPresented: $store.isBatchDeleteConfirmationPresented, arrowEdge: .top) {

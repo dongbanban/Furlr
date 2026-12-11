@@ -313,6 +313,7 @@ private struct FeaturesSettingsTab: View {
                         activeColor: registry.defaultColor,
                         activeStrokeWidth: registry.defaultStrokeWidth,
                         activeFontSize: registry.defaultFontSize,
+                        activeTextStyle: registry.defaultTextStyle,
                         canUndo: true,
                         canRedo: false,
                         isPreviewMode: true
@@ -397,96 +398,152 @@ private struct GeneralHotkeySettingsTab: View {
                     .controlSize(.small)
                 }
 
-                    Toggle(
-                        "临时挂起全局热键",
-                        isOn: Binding(
-                            get: { hotkeyManager.isUserPaused },
-                            set: { hotkeyManager.setSuspended($0, reason: .userPaused) }
-                        )
+                Toggle(
+                    "临时挂起全局热键",
+                    isOn: Binding(
+                        get: { hotkeyManager.isUserPaused },
+                        set: { hotkeyManager.setSuspended($0, reason: .userPaused) }
                     )
+                )
+            }
+
+            Section("延时截屏") {
+                Picker("默认倒计时", selection: $registry.delayedCaptureSeconds) {
+                    Text("3 秒").tag(3)
+                    Text("5 秒").tag(5)
+                    Text("10 秒").tag(10)
                 }
+                .pickerStyle(.segmented)
 
-                Section("剪贴板图片快捷入口") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("标注剪贴板图片")
-                            Text("直接将剪贴板中的图片或 Finder 复制的图片文件送入独立标注窗口")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        OptionalHotkeyRecorderControl(
-                            targetID: "annotateClipboard",
-                            spec: $registry.annotateClipboardHotkeySpec,
-                            conflictingSpecs: [registry.hotkeySpec, registry.pinClipboardHotkeySpec].compactMap { $0 },
-                            hotkeyManager: hotkeyManager,
-                            session: recorderSession
-                        )
-                        Button("清除") {
-                            recorderSession.stop()
-                            registry.annotateClipboardHotkeySpec = nil
-                        }
-                        .disabled(registry.annotateClipboardHotkeySpec == nil)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("延时截屏快捷键")
+                        Text("适合截取悬停菜单、Tooltip 或下拉弹窗；归零前瞬时隐去倒计时胶囊")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-
-                    if let spec = registry.annotateClipboardHotkeySpec,
-                       !hotkeyManager.isUserPaused,
-                       !hotkeyManager.isAnnotateClipboardRegistered,
-                       hotkeyManager.suspendReasons.isEmpty {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastAnnotateClipboardRegistrationStatus)），可能与其他应用冲突")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("悬浮贴图剪贴板图片")
-                            Text("直接将剪贴板中的图片置顶悬浮于桌面，支持透明度对比与 ⌘E 进入标注")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        OptionalHotkeyRecorderControl(
-                            targetID: "pinClipboard",
-                            spec: $registry.pinClipboardHotkeySpec,
-                            conflictingSpecs: [registry.hotkeySpec, registry.annotateClipboardHotkeySpec].compactMap { $0 },
-                            hotkeyManager: hotkeyManager,
-                            session: recorderSession
-                        )
-                        Button("清除") {
-                            recorderSession.stop()
-                            registry.pinClipboardHotkeySpec = nil
-                        }
-                        .disabled(registry.pinClipboardHotkeySpec == nil)
-                    }
-
-                    if let spec = registry.pinClipboardHotkeySpec,
-                       !hotkeyManager.isUserPaused,
-                       !hotkeyManager.isPinClipboardRegistered,
-                       hotkeyManager.suspendReasons.isEmpty {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                            Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastPinClipboardRegistrationStatus)），可能与其他应用冲突")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
-                Section("工作台行为") {
-                    Toggle(
-                        "截屏时自动临时隐藏工作台窗口",
-                        isOn: $registry.autoHideWorkbenchOnCapture
+                    Spacer()
+                    OptionalHotkeyRecorderControl(
+                        targetID: "delayedCapture",
+                        spec: $registry.delayedCaptureHotkeySpec,
+                        conflictingSpecs: [
+                            registry.hotkeySpec,
+                            registry.annotateClipboardHotkeySpec,
+                            registry.pinClipboardHotkeySpec
+                        ].compactMap { $0 },
+                        hotkeyManager: hotkeyManager,
+                        session: recorderSession
                     )
-                    Text("避免打开的工作台遮挡屏幕目标内容，截屏结束后自动恢复显示")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Button("清除") {
+                        recorderSession.stop()
+                        registry.delayedCaptureHotkeySpec = nil
+                    }
+                    .disabled(registry.delayedCaptureHotkeySpec == nil)
                 }
+
+                if let spec = registry.delayedCaptureHotkeySpec,
+                   !hotkeyManager.isUserPaused,
+                   !hotkeyManager.isDelayedCaptureRegistered,
+                   hotkeyManager.suspendReasons.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastDelayedCaptureRegistrationStatus)），可能与其他应用冲突")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section("剪贴板图片快捷入口") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("标注剪贴板图片")
+                        Text("直接将剪贴板中的图片或 Finder 复制的图片文件送入独立标注窗口")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    OptionalHotkeyRecorderControl(
+                        targetID: "annotateClipboard",
+                        spec: $registry.annotateClipboardHotkeySpec,
+                        conflictingSpecs: [
+                            registry.hotkeySpec,
+                            registry.pinClipboardHotkeySpec,
+                            registry.delayedCaptureHotkeySpec
+                        ].compactMap { $0 },
+                        hotkeyManager: hotkeyManager,
+                        session: recorderSession
+                    )
+                    Button("清除") {
+                        recorderSession.stop()
+                        registry.annotateClipboardHotkeySpec = nil
+                    }
+                    .disabled(registry.annotateClipboardHotkeySpec == nil)
+                }
+
+                if let spec = registry.annotateClipboardHotkeySpec,
+                   !hotkeyManager.isUserPaused,
+                   !hotkeyManager.isAnnotateClipboardRegistered,
+                   hotkeyManager.suspendReasons.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastAnnotateClipboardRegistrationStatus)），可能与其他应用冲突")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("悬浮贴图剪贴板图片")
+                        Text("直接将剪贴板中的图片置顶悬浮于桌面，支持透明度对比与 ⌘E 进入标注")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    OptionalHotkeyRecorderControl(
+                        targetID: "pinClipboard",
+                        spec: $registry.pinClipboardHotkeySpec,
+                        conflictingSpecs: [
+                            registry.hotkeySpec,
+                            registry.annotateClipboardHotkeySpec,
+                            registry.delayedCaptureHotkeySpec
+                        ].compactMap { $0 },
+                        hotkeyManager: hotkeyManager,
+                        session: recorderSession
+                    )
+                    Button("清除") {
+                        recorderSession.stop()
+                        registry.pinClipboardHotkeySpec = nil
+                    }
+                    .disabled(registry.pinClipboardHotkeySpec == nil)
+                }
+
+                if let spec = registry.pinClipboardHotkeySpec,
+                   !hotkeyManager.isUserPaused,
+                   !hotkeyManager.isPinClipboardRegistered,
+                   hotkeyManager.suspendReasons.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("快捷键 \(spec.displayString) 未注册（错误码 \(hotkeyManager.lastPinClipboardRegistrationStatus)），可能与其他应用冲突")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section("工作台行为") {
+                Toggle(
+                    "截屏时自动临时隐藏工作台窗口",
+                    isOn: $registry.autoHideWorkbenchOnCapture
+                )
+                Text("避免打开的工作台遮挡屏幕目标内容，截屏结束后自动恢复显示")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             Section("系统集成") {
                 Toggle(
@@ -819,9 +876,16 @@ private struct DefaultStylesSettingsTab: View {
                         .font(.system(.body, design: .monospaced))
                         .frame(width: 48, alignment: .trailing)
                 }
+
+                Picker("默认文字外观", selection: $registry.defaultTextStyle) {
+                    ForEach(TextAnnotationStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
             }
 
-            Section("高亮、马赛克与衬底行为") {
+            Section("高亮、脱敏、长图与衬底行为") {
                 Picker("高亮工具形态", selection: $registry.highlightMode) {
                     ForEach(HighlightMode.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -851,10 +915,62 @@ private struct DefaultStylesSettingsTab: View {
                         .frame(width: 48, alignment: .trailing)
                 }
 
+                Toggle("智能脱敏同时自动打码人脸与头像", isOn: $registry.smartRedactIncludeFaces)
+                Text("在马赛克工具下单点任意文字行，亦可自动贴合整行文字打码")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Picker("长图折叠撕裂线样式", selection: $registry.foldTearEdgeStyle) {
+                    ForEach(TearEdgeStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 Picker("窗口衬底风格", selection: $registry.backdropPreset) {
                     ForEach(BackdropPreset.allCases) { preset in
                         Text(preset.title).tag(preset)
                     }
+                }
+            }
+
+            Section("克制水印与时间戳") {
+                TextField("水印文字（可留空仅保留时间戳）", text: $registry.watermarkText)
+                    .textFieldStyle(.roundedBorder)
+
+                Toggle("附带当前时间戳（yyyy-MM-dd HH:mm）", isOn: $registry.watermarkIncludeTimestamp)
+
+                Picker("水印位置", selection: $registry.watermarkPosition) {
+                    ForEach(WatermarkPosition.allCases) { position in
+                        Text(position.title).tag(position)
+                    }
+                }
+
+                HStack {
+                    Text("水印不透明度")
+                    Spacer()
+                    Slider(
+                        value: Binding(
+                            get: { min(max(0.15, registry.watermarkOpacity), 0.85) },
+                            set: { registry.watermarkOpacity = ($0 * 100.0).rounded() / 100.0 }
+                        ),
+                        in: 0.15...0.85
+                    )
+                    .frame(width: 180)
+                    Text("\(Int((min(max(0.15, registry.watermarkOpacity), 0.85) * 100.0).rounded()))%")
+                        .font(.system(.body, design: .monospaced))
+                        .frame(width: 48, alignment: .trailing)
+                }
+
+                let previewText = registry.watermarkConfig.resolvedLabel()
+                HStack(spacing: 6) {
+                    Image(systemName: PluggableFeature.watermark.symbolName)
+                        .foregroundStyle(.secondary)
+                    Text(previewText.isEmpty ? "当前文字与时间戳均为空，输出时不会叠加水印" : "预览：\(previewText)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
         }
